@@ -73,7 +73,7 @@ async function openRouter(t, { lead, builder, checker }) {
     const next = steps[toolResults(request).length] ?? say("There is nothing left to do.");
     return typeof next === "function" ? next(request) : next;
   };
-  const isLead = (request) => toolNames(request).includes("subagent");
+  const isLead = (request) => toolNames(request).includes("present");
   const isBuilder = (request) => toolNames(request).includes("write");
   const isChecker = (request) => toolNames(request).some((name) => name.startsWith("browser_"));
   const model = await startScriptedModel({

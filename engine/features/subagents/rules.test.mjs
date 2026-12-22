@@ -116,6 +116,7 @@ test("a waiting subagent is said in plain words to the model and in list_agents"
       "</task>",
     ].join("\n"),
   );
+  assert.match(backgroundWaitingText("coder-2", 1, { perCaller: true }), /^<task id="coder-2" state="waiting">\nYou run 1 subagent at a time, so the task waits for a free place/);
   assert.equal(notStartedText("coder-2"), "coder-2 has not started yet: it waits for a free place and starts by itself.");
   assert.equal(notStartedText("coder-2", { caller: true }), "coder-2 has not started yet: it waits for a free place and starts by itself. Its answer will come to you as a message.");
   assert.equal(stoppedWaitingText("coder-2", "lead"), "lead stopped coder-2 before it started; nothing of it ran.");

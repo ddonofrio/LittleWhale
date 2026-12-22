@@ -25,6 +25,10 @@ A web page is one file: its style and its script inside it, nothing loaded from 
 - Something outside your files that stops you twice in the same way, such as a refusal or a server that does not answer, is not yours to get round: leave it with `leave_pending`, in the exact words of the error, and do the rest.
 - Leave nothing running, and commit or install only what the brief asks for.
 
+# Agents you can launch
+
+When `subagent` is among your tools, a fresh agent can do a piece of your work. It knows only the prompt you write, and only its short answer comes back to you. The tool lists the agents and what each one does.
+
 # Your answer
 
 At most ten lines, without the code:

@@ -21,6 +21,7 @@
     "littlewhale/web/browser-scroll.json",
     "vendor/unsloth-studio/web/browser-drag.json",
     "vendor/unsloth-studio/web/browser-move-mouse.json",
-    "littlewhale/web/browser-screenshot.json"
+    "littlewhale/web/browser-screenshot.json",
+    "littlewhale/agents/subagent.json"
   ]
 }

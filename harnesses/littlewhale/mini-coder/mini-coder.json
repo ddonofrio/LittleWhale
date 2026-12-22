@@ -449,8 +449,8 @@
       "startAgents": "all-marked"
     },
     "subagents": {
-      "maxDepth": 1,
-      "parallelScope": "swarm",
+      "maxDepth": 2,
+      "parallelScope": "caller",
       "childContext": "fresh",
       "subagentResult": "foreground",
       "childModelChoice": "agent",

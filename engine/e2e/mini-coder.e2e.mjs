@@ -3,7 +3,7 @@
 // file, an agent that has worked five minutes or made more than twenty calls has a planner that gives it its tasks and holds an answer that comes too early, the answer to the user is always judged, what nobody but the
 // user can settle waits for the final answer, every collaborator starts from its brief alone, a job about something that already runs is looked at before it is built, the scout
 // answers from the web too, the checker sees and works the page in the engine's browser in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
-// past any number of launches, with no limit on a reply or a thought, and a call that needs approval is decided by the
+// past any number of launches, a collaborator launches a fresh agent of its own while the lead waits, down to two levels, with no limit on a reply or a thought, and a call that needs approval is decided by the
 // lead, never by a person. The script plays the models, so these tests say
 // what the catalog's items allow and show, not how well a model follows them.
 // The browser test needs a Chrome or Chromium of this machine: without one it is skipped and says so.
@@ -106,7 +106,7 @@ test("what Mini Builder is told about where it runs is true of Mini Coder's harn
   await h.send("Write a note.");
   const [first, second] = ownRequests(h, BUILDER);
   assert.match(everything(ownRequests(h, LEAD)[0]), /The commands of the agents you launch run in a sandbox: they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\./, "and the lead, which writes the briefs, is told the same");
-  assert.match(everything(first), /they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\.\\n\\nYour actions wait for nobody's approval: each one runs, or is refused with the reason\./, "its commands reach this computer and the internet, so nothing is said of the network");
+  assert.match(everything(first), /they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\. The commands of the agents you launch run in the same sandbox\.\\n\\nYour actions wait for nobody's approval: each one runs, or is refused with the reason\./, "its commands reach this computer and the internet, so nothing is said of the network");
   assert.doesNotMatch(systemText(first), /\bglob\b/, "a tool it does not have");
   assert.match(toolResults(second).at(-1).text, /it stays refused\. Files can be written in the environment folder and in \$TMPDIR: use those, or go on without it\]$/m);
   assert.doesNotMatch(everything(second), /escalation available/);
@@ -145,6 +145,80 @@ test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its
   const { description, parameters } = h.requests(LEAD)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
   assert.ok(!Object.hasOwn(parameters.properties, "task_id"), "a finished collaborator is not continued");
   assert.doesNotMatch(description, /limits how many/, "the lead is not told to spare its launches");
+});
+
+/** The plan tree's agents as they were opened: each one's name, who launched it, and the task of that agent it serves. */
+const opened = (h) => {
+  const changes = records(h, "plan").map((record) => record.change).filter((change) => change.op === "open");
+  const nameOf = new Map(changes.map((change) => [change.agent, change.name]));
+  return changes.map((change) => [change.name, nameOf.get(change.parent) ?? null, change.serves?.task ?? null]);
+};
+
+test("a collaborator launches a fresh agent of its own and uses its answer, while the lead's next launch waits; the second level launches nobody", async (t) => {
+  let h;
+  h = await open(t, {
+    [LEAD]: [calls([["mini-builder", "Goal: write the colour of the door in door.txt."], ["mini-scout", "Question: is there a window?"]].map(([agent, prompt]) => ({ name: "subagent", args: { description: "one step", agent, prompt } }))), say("The door is red.")],
+    [BUILDER]: [launch("mini-scout", "Question: what colour is the door in plan.txt?"), (request) => call("write", { file_path: "door.txt", content: /The door is (\w+)/.exec(toolResults(request).at(-1).text)[1] }), say("Changed: door.txt, new")],
+    [SCOUT]: [call("read", { file_path: "plan.txt" }), say("The door is red (plan.txt:1).", { until: () => h.seen("feature", (event) => event.name === "subagent-waiting" && event.data.change === "waiting") }), say("No window.")],
+  }, {}, { files: { "plan.txt": "door: red\n" } });
+  assert.equal((await h.send("The magic word is teapot. Write down the colour of the door.")).text, "The door is red.");
+  assert.equal((await h.files())["door.txt"], "red");
+
+  const [builder] = ownRequests(h, BUILDER);
+  const { description, parameters } = builder.body.tools.find((tool) => tool.function.name === "subagent").function;
+  for (const code of ["mini-builder", "mini-checker", "mini-scout"]) assert.match(description, new RegExp(`^- ${code}: `, "m"), `a builder can launch ${code}`);
+  assert.doesNotMatch(description, /^- mini-coder: /m, "and not the lead");
+  assert.match(parameters.properties.prompt.description, /^The complete, self-contained task/, "the lead's own text for the brief is the lead's alone");
+  const [inner, , lateScout] = ownRequests(h, SCOUT);
+  assert.ok(!toolNames(inner).includes("subagent"), "an agent of the second level is not offered the launch");
+  assert.ok(toolNames(lateScout).includes("subagent"), "the same agent launched by the lead is");
+  assert.match(everything(inner), /what colour is the door in plan\.txt/);
+  assert.doesNotMatch(everything(inner), /teapot|write the colour/, "it knows only the prompt its launcher wrote");
+
+  const results = toolResults(ownRequests(h, LEAD).at(-1)).map((result) => result.text);
+  assert.match(results[0], /^<task id="mini-builder-1" state="completed">[\s\S]*Changed: door\.txt, new/);
+  assert.match(results[1], /^<task id="mini-scout-1" state="completed">[\s\S]*No window\./);
+  assert.doesNotMatch(results.join(), /plan\.txt:1/, "what the inner scout answered is its launcher's");
+  assert.deepEqual(h.eventsOf("feature").filter((event) => event.name === "subagent-waiting").map((event) => [event.data.name, event.data.change]), [["mini-scout-1", "waiting"], ["mini-scout-1", "started"]], "one at a time, and the builder's own launch waited for nobody");
+  assert.deepEqual(opened(h), [["lead", null, null], ["mini-builder-1", "lead", null], ["mini-scout-2", "mini-builder-1", null], ["mini-scout-1", "lead", null]], "without planners the tree still says who launched whom");
+});
+
+test("at two levels each agent has its planner, its plan is under the task it was launched for, and what it leaves goes up one agent at a time to the user", async (t) => {
+  const clock = await onClock(t);
+  const leave = () => call("leave_pending", { item: "Which title?", blocks_task: false });
+  const finished = (outcome) => call("task_done", { outcome });
+  const h = await open(
+    t,
+    {
+      [LEAD]: [clock.at("10:05", launch("mini-scout", "Question: is there a note?")), launch("mini-builder", "Goal: a note in note.txt."), leave(), finished("note.txt is there"), say("The note is written.")],
+      [BUILDER]: [clock.at("10:10", call("write", { file_path: "note.txt", content: "Hello." })), launch("mini-scout", "Question: does note.txt read well?"), leave(), finished("it reads well"), say("Changed: note.txt, new")],
+      [SCOUT]: [say("No."), clock.at("10:15", call("read", { file_path: "note.txt" })), leave(), finished("read"), say("It reads well.")],
+    },
+    { [LEAD]: [plan(["Write the note"], { goal: "A note that reads well." })], [BUILDER]: [plan(["Check the note"], { goal: "A note in note.txt." })], [SCOUT]: [plan(["Read the note"])] },
+    timed(clock),
+  );
+  assert.equal((await h.send("Write a note.")).text, "The note is written.\n\nWaiting for you:\n- Which title?");
+  assert.deepEqual(opened(h), [["lead", null, null], ["mini-scout-1", "lead", null], ["mini-builder-1", "lead", 1], ["mini-scout-2", "mini-builder-1", 1]]);
+  assert.match(reviewIn(plannerRequests(h, SCOUT)[0]), /Goal of mini-builder-1: A note in note\.txt\.\nThe task it helps with: Check the note/);
+  assert.match(toolResults(ownRequests(h, BUILDER).at(-1))[1].text, /It reads well\.[\s\S]*mini-scout-2 leaves this to you\.\n\nWaiting for you:\n- Which title\?/);
+  assert.match(toolResults(ownRequests(h, LEAD).at(-1))[1].text, /Changed: note\.txt, new[\s\S]*mini-builder-1 leaves this to you\.\n\nWaiting for you:\n- Which title\?/);
+});
+
+test("a call of the second level that needs approval is decided by the agent that launched it, and that agent's own by the lead", async (t) => {
+  const isQuestion = (request) => toolNames(request).includes("allow_call");
+  const allow = () => call("allow_call", { why: "I asked for it." });
+  const h = await open(t, {
+    [LEAD]: [launch("mini-builder", "Goal: a.txt and b.txt."), allow(), say("Both are there.")],
+    [BUILDER]: [launch("mini-builder", "Goal: a.txt."), call("write", { file_path: "a.txt", content: "a" }), allow(), say("Changed: a.txt, new"), call("write", { file_path: "b.txt", content: "b" }), say("Changed: both, new")],
+  }, {}, { options: { ...shipped.options, "permission-rules": { ...shipped.options["permission-rules"], permissionRules: [{ permission: "*", pattern: "*", action: "allow" }, { permission: "edit", pattern: "*", action: "ask" }] } } });
+  assert.equal((await h.send("Write both.")).text, "Both are there.");
+  const files = await h.files();
+  assert.deepEqual([files["a.txt"], files["b.txt"]], ["a", "b"]);
+  const [byBuilder, byLead] = [BUILDER, LEAD].map((id) => h.requests(id).filter(isQuestion));
+  assert.deepEqual([byBuilder.length, byLead.length], [1, 1]);
+  assert.match(everything(byBuilder[0]), /What mini-builder-2 was asked/);
+  assert.match(everything(byLead[0]), /What mini-builder-1 was asked/);
+  assert.deepEqual(h.eventsOf("interaction"), [], "and never by a person");
 });
 
 test("a long job goes through its tasks: early answers and a question are sent back, a collaborator's work is split, and the user reads at the end what waits", async (t) => {
@@ -287,7 +361,7 @@ test("Mini Scout answers from the web as well as from the code, and changes and 
   });
   const answer = await h.send("What do blue whales eat?");
   assert.equal(answer.text, "They eat krill.");
-  assert.deepEqual(toolNames(ownRequests(h, SCOUT)[0]).filter((name) => !/^(task_|leave_pending)/.test(name)).sort(), ["glob", "grep", "knowledge_search", "read", "web_fetch", "web_search"]);
+  assert.deepEqual(toolNames(ownRequests(h, SCOUT)[0]).filter((name) => !/^(task_|leave_pending)/.test(name)).sort(), ["glob", "grep", "knowledge_search", "read", "subagent", "web_fetch", "web_search"]);
   assert.match(toolResults(ownRequests(h, LEAD).at(-1)).at(-1).text, /Blue whales eat krill \(http/);
   assert.deepEqual(h.eventsOf("interaction"), []);
 });

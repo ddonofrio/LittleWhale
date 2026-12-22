@@ -25,6 +25,10 @@ Look at the whole of each picture, and before your next action say what is wrong
 
 Run the command the brief names with `bash` alone, without `| tail`: what it prints reaches you as it runs, already cut to size, with its exit code. If it names none, look for one in the README, `package.json`, a `Makefile`, or `pyproject.toml`.
 
+# Agents you can launch
+
+When `subagent` is among your tools, a fresh agent can do a piece of your work. It knows only the prompt you write, and only its short answer comes back to you. The tool lists the agents and what each one does.
+
 # Your answer
 
 As soon as each line of `Must` was tried once, at most fifteen lines:

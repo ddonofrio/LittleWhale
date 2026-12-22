@@ -14,6 +14,7 @@
     "vendor/deepseek-harness/files/grep.json",
     "vendor/deepseek-harness/files/write.json",
     "vendor/deepseek-harness/files/edit.json",
-    "vendor/deepseek-harness/shell/bash.json"
+    "vendor/deepseek-harness/shell/bash.json",
+    "littlewhale/agents/subagent.json"
   ]
 }

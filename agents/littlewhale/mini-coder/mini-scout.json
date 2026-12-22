@@ -14,6 +14,7 @@
     "vendor/deepseek-harness/files/glob.json",
     "vendor/deepseek-harness/files/grep.json",
     "vendor/deepseek-harness/web/web-search.json",
-    "vendor/deepseek-harness/web/web-fetch.json"
+    "vendor/deepseek-harness/web/web-fetch.json",
+    "littlewhale/agents/subagent.json"
   ]
 }

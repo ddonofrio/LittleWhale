@@ -149,6 +149,9 @@ const OWN_CHANGES = {
     "smart-planner.smartPlanner",
     "task-chronometer.taskChronometer",
     "subagents.resumeChild",
+    // Every agent launches agents of its own, one at a time: the lead its collaborators, and each of them one level more.
+    "subagents.maxDepth",
+    "subagents.parallelScope",
   ],
   // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
   // private home has no git identity, and the author is the one each call's first message names.
@@ -266,6 +269,16 @@ test("Mini Coder has no execution limit: its swarm launches as many subagents as
     for (const [agentId, own] of Object.entries(agentOptions)) assert.equal(own[feature]?.[option], undefined, `${agentId}: ${path}`);
   }
   assert.deepEqual(options["tool-call-caps"].toolCaps, []);
+});
+
+test("every agent of Mini Coder can launch any of its three collaborators, one at a time, down to two levels", () => {
+  const swarm = swarms.find((item) => item.name === "Mini Coder");
+  const { options } = harnesses.find((item) => item.name === "Mini Coder");
+  const members = swarm.agents.map(({ agentId }) => agents.find((agent) => agent.id === agentId));
+  for (const agent of members) assert.ok(agent.tools.includes("littlewhale/agents/subagent.json"), `${agent.name} has the launch tool`);
+  assert.deepEqual(swarm.subagents.agentIds.map((id) => members.find((agent) => agent.id === id).name).sort(), ["Mini Builder", "Mini Checker", "Mini Scout"]);
+  const { maxDepth, parallelScope, childContext, subagentResult, resumeChild } = options.subagents;
+  assert.deepEqual({ maxDepth, parallelScope, childContext, subagentResult, resumeChild }, { maxDepth: 2, parallelScope: "caller", childContext: "fresh", subagentResult: "foreground", resumeChild: false });
 });
 
 test("a workflow is kept as saved, and its harnesses exist", () => {

@@ -32,7 +32,7 @@ export async function apply(ctx, config) {
   const registry = ctx.littlewhaleAgents;
   /** Launches each swarm made, by swarm id. */
   const launched = new Map();
-  /** Subagents running now, by the key of the limit they count against (a swarm, or a tree's root). */
+  /** Subagents running now, by the key of the limit they count against (a swarm, a tree's root, or whoever launched them). */
   const running = new Map();
   /** The key each running subagent counts against, by session. */
   const runningKey = new Map();
@@ -47,7 +47,9 @@ export async function apply(ctx, config) {
   const toolError = (code, message) => new HarnessError(message, code);
   /** Launches a swarm made: counted in this node, from those of a continued root's log when it has made none here. */
   const launchesOf = (swarmId) => launched.get(swarmId) ?? registry.restoredOf?.(swarmId).length ?? 0;
-  const keyOf = (instance) => (config.parallelScope === "tree" ? `tree:${instance.tree}` : `swarm:${instance.swarmId}`);
+  /** The key of the limit a subagent counts against, from an instance of its swarm and tree and its caller's session. */
+  const keyOf = (instance, caller) => ({ tree: `tree:${instance.tree}`, caller: `caller:${caller}` })[config.parallelScope] ?? `swarm:${instance.swarmId}`;
+  const perCaller = config.parallelScope === "caller";
   const depthOf = (agent) => agent.session.header?.delegationDepth ?? 0;
   const emit = (data) => ctx.littlewhale.emit(WAITING_EVENT, { feature: "subagents", ...data });
 
@@ -252,7 +254,7 @@ export async function apply(ctx, config) {
    * @param {object} [input.outputSchema]
    * @param {AbortSignal} input.signal
    * @param {object} [input.call]  the tool call's execution, when a tool launches
-   * @returns {Promise<{ taskId: string, state: "running" | "waiting" | "completed" | "error", text: string, parallel?: number, structured?: unknown }>}
+   * @returns {Promise<{ taskId: string, state: "running" | "waiting" | "completed" | "error", text: string, parallel?: number, perCaller?: boolean, structured?: unknown }>}
    */
   async function launch({ caller, agentId, prompt, label, name: requested, background, fork, picked = null, outputSchema, signal, call }) {
     const callerInstance = registry.instanceOf(caller);
@@ -261,7 +263,7 @@ export async function apply(ctx, config) {
     const target = fork ? callerInstance.agentId : agentId;
     const record = registry.agents[target];
     if (!record) throw toolError("AGENT_NOT_LAUNCHABLE", "This swarm does not let that agent be launched as a subagent.");
-    const key = keyOf(callerInstance);
+    const key = keyOf(callerInstance, String(caller.id));
     const decision = admitLaunch(fork ? { subagents: { ...swarm.subagents, agentIds: [target] } } : swarm, {
       agentId: target,
       mode: fork ? "all" : record.mode,
@@ -340,7 +342,7 @@ export async function apply(ctx, config) {
           begin(waiting.signal).then(settleInBackground, (error) => tellCaller(String(caller.id), startFailedText(reservation.name, error?.message ?? String(error)))),
         giveBack,
       );
-      return { taskId: reservation.name, state: "waiting", text: "", parallel: swarm.subagents.parallel };
+      return { taskId: reservation.name, state: "waiting", text: "", parallel: swarm.subagents.parallel, perCaller };
     }
     try {
       await placed;
@@ -376,7 +378,7 @@ export async function apply(ctx, config) {
    * wait for its next answer.
    * @param {{ caller: object, taskId: string, prompt: string, background: boolean, signal: AbortSignal, call?: object }} input
    *   `call`: the tool call's execution, when a tool continues it
-   * @returns {Promise<{ taskId: string, state: "running" | "waiting" | "completed" | "error", text: string, parallel?: number }>}
+   * @returns {Promise<{ taskId: string, state: "running" | "waiting" | "completed" | "error", text: string, parallel?: number, perCaller?: boolean }>}
    */
   async function resume({ caller, taskId, prompt, background, signal, call }) {
     if (!config.resumeChild) throw toolError("RESUME_DISABLED", "This harness does not let a finished subagent be continued; launch a new one.");
@@ -386,7 +388,7 @@ export async function apply(ctx, config) {
     if (!instance || instance.parent !== String(caller.id)) throw toolError("UNKNOWN_TASK", unknownTaskText(taskId));
     if (runningKey.has(instance.session)) throw toolError("TASK_RUNNING", `${taskId} is still working. Wait for its answer, or send it a message with send_message.`);
     const swarm = registry.swarm(instance.swarmId ?? null);
-    const key = keyOf(instance);
+    const key = keyOf(instance, String(caller.id));
     const parallel = swarm?.subagents.parallel ?? Infinity;
     const decision = placeFor({ running: running.get(key)?.size ?? 0, parallel, waiting: queues.get(key)?.length ?? 0, stuck: stuckFor(key, String(caller.id), background) });
     if (!decision.ok) throw toolError(decision.code, decision.message);
@@ -417,7 +419,7 @@ export async function apply(ctx, config) {
         () => go(waiting.signal).catch((error) => tellCaller(String(caller.id), startFailedText(taskId, error?.message ?? String(error)))),
         () => {},
       );
-      return { taskId, state: "waiting", text: "", parallel };
+      return { taskId, state: "waiting", text: "", parallel, perCaller };
     }
     await placed;
     const { next: answer } = await go(signal);

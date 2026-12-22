@@ -15,7 +15,7 @@ export const RESULT_DELIVERIES = ["foreground", "background", "model-chooses"];
 export const MODEL_CHOICES = ["agent", "caller-may-pick"];
 
 /** The values of the `parallelScope` option. */
-export const PARALLEL_SCOPES = ["swarm", "tree"];
+export const PARALLEL_SCOPES = ["swarm", "tree", "caller"];
 
 /** How many close matches an unknown model name is answered with. */
 export const CLOSEST_COUNT = 3;
@@ -279,12 +279,13 @@ export function backgroundText(taskId) {
  * does, and starts by itself. Kilo Code's background text, with its first line saying the wait.
  * @param {string} taskId
  * @param {number} parallel  the swarm's limit at the same time
+ * @param {{ perCaller?: boolean }} [options]  whether the limit counts the caller's own subagents alone
  * @returns {string}
  */
-export function backgroundWaitingText(taskId, parallel) {
+export function backgroundWaitingText(taskId, parallel, { perCaller = false } = {}) {
   return [
     `<task id="${taskId}" state="waiting">`,
-    `Your swarm runs ${count(parallel)} at a time, so the task waits for a free place and starts by itself when one finishes. You will be notified automatically when it finishes.`,
+    `${perCaller ? "You run" : "Your swarm runs"} ${count(parallel)} at a time, so the task waits for a free place and starts by itself when one finishes. You will be notified automatically when it finishes.`,
     ...BACKGROUND_ADVICE,
     "</task>",
   ].join("\n");

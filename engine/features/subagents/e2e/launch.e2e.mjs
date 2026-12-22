@@ -1,5 +1,5 @@
 // The subagents feature through the public API: launching an agent of the swarm in the foreground and the
-// background, the swarm's limits (allowed, launchable, in all, at the same time, per swarm or per tree, and the
+// background, the swarm's limits (allowed, launchable, in all, at the same time, per swarm, per tree, or per caller, and the
 // launches that wait their turn for a place), the harness's depth, a forked context, the subagent's model, the tools
 // kept from subagents, continuing a failed subagent, and stopping a caller with its subagents.
 import assert from "node:assert/strict";
@@ -564,6 +564,29 @@ test("with the limit per tree, two root agents of one swarm each run one subagen
   assert.match(resultAt(swarm, 1), /state="completed"/);
   assert.match(resultAt(swarm, 1, "critic"), /state="completed"/);
   assert.equal(waitingEvents(swarm, "waiting").length, 1);
+});
+
+test("with the limit per caller and one at a time, a subagent launches while its caller waits for it, and each agent's second launch waits for its first", async (t) => {
+  covers(t, "subagents.parallelScope:caller", "subagents#parallel-per-caller");
+  let h;
+  h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder", tools: ["subagent"] }],
+    swarm: { subagents: { ...SUBAGENTS, parallel: 1, serial: null } },
+    options: { subagents: { maxDepth: 2, parallelScope: "caller" } },
+    script: {
+      lead: [calls([batched("a"), batched("b")]), say("Done.")],
+      // In order: coder-1, its two subagents one after the other, coder-1 again, and only then coder-2.
+      coder: [calls([batched("c"), batched("d")]), say("C.", { until: () => h.seen("feature", queued("coder-4")) }), say("D."), say("A, by C and D."), say("B.")],
+    },
+  });
+  assert.equal((await h.send("Go.")).text, "Done.");
+  const completed = (name, text) => `<task id="${name}" state="completed">\n<task_result>\n${text}\n</task_result>\n</task>`;
+  assert.deepEqual(toolResults(h.requests()[1]).map((item) => item.text), [completed("coder-1", "A, by C and D."), completed("coder-2", "B.")]);
+  assert.deepEqual(toolResults(h.requests("coder")[3]).map((item) => item.text), [completed("coder-3", "C."), completed("coder-4", "D.")]);
+  assert.deepEqual(h.requests("coder").map((request) => toolNames(request).includes("subagent")), [true, false, false, true, true], "the second level is not offered the launch");
+  assert.deepEqual(waitingEvents(h, "waiting").map((event) => event.data.name), ["coder-2", "coder-4"]);
+  assert.deepEqual(waitingEvents(h, "started").map((event) => event.data.name), ["coder-4", "coder-2"]);
 });
 
 test("a failed subagent is reported with a resume hint, and the launch tool with its task_id continues the same session", async (t) => {

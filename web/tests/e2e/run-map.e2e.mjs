@@ -25,7 +25,7 @@ let release;
 const released = new Promise((resolve) => (release = resolve));
 /** The lead launches one subagent after another, each with a task of its own; a subagent answers at once. */
 function team(request) {
-  if (!toolNames(request).includes("subagent")) return say("Changed: nothing.");
+  if (!toolNames(request).includes("present")) return say("Changed: nothing.");
   const done = toolResults(request).length;
   if (done >= SUBAGENTS) return say("All steps are done.");
   return call("subagent", { description: `step ${done + 1}`, agent: "mini-builder", prompt: `Goal: step ${done + 1}.` }, done === HELD ? { until: () => released } : {});

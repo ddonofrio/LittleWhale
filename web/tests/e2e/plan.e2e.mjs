@@ -66,7 +66,7 @@ function team(request) {
   if (isPlanner(request)) return planners[/^mini-builder/.test(plannerOf(request)) ? "builder" : "lead"].shift() ?? (/may the agent deliver/.test(jobOf(request)) ? letThrough() : goOn());
   if (/Create a concise title|You are a title generator/.test(systemText(request))) return say("A house");
   const tools = toolNames(request);
-  return agents[tools.includes("subagent") ? "lead" : tools.includes("write") ? "builder" : "scout"].shift() ?? say("Nothing more.");
+  return agents[tools.includes("present") ? "lead" : tools.includes("write") ? "builder" : "scout"].shift() ?? say("Nothing more.");
 }
 
 let home;

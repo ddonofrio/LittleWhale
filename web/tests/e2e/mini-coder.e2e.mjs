@@ -25,7 +25,7 @@ function team(request) {
   const done = toolResults(request).length;
   const tools = toolNames(request);
   if (tools.includes("write")) return done ? say("Changed: blocks.html, new") : call("write", { file_path: "blocks.html", content: GAME });
-  if (!tools.includes("subagent") || !JSON.stringify(request.body).includes("puzzle")) return say("Heard: another task.");
+  if (!tools.includes("present") || !JSON.stringify(request.body).includes("puzzle")) return say("Heard: another task.");
   return [call("subagent", { description: "make the game", agent: "mini-builder", prompt: "Goal: a game in blocks.html." }), call("present", { files: [{ path: "blocks.html", description: "The game" }] })][done] ?? say("Heard: a puzzle game.");
 }
 const model = await startScriptedModel({

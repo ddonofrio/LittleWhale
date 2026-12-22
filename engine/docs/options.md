@@ -858,7 +858,7 @@ How agents launch other agents of their swarm, how deep, with what context and m
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Delegation depth | `maxDepth` | number: 0 to 8 |  | 1 | 1 | 1 | 0 |
-| Running-at-once limit applies to | `parallelScope` | select: `swarm` (Each swarm), `tree` (Each root agent's tree) |  | `swarm` | `tree` | `tree` | `tree` |
+| Running-at-once limit applies to | `parallelScope` | select: `swarm` (Each swarm), `tree` (Each root agent's tree), `caller` (Each agent that launches) |  | `swarm` | `tree` | `tree` | `tree` |
 | Subagent context | `childContext` | select: `fresh` (Fresh), `fork` (Fork), `model-chooses` (Caller chooses) |  | `fresh` | `model-chooses` | `fresh` | `fresh` |
 | Subagent answer | `subagentResult` | select: `foreground` (Wait for it), `background` (Arrives later), `model-chooses` (Caller chooses) |  | `foreground` | `background` | `model-chooses` | `foreground` |
 | Subagent model | `childModelChoice` | select: `agent` (The agent's own), `caller-may-pick` (Caller may pick) |  | `agent` | `agent` | `caller-may-pick` | `agent` |
