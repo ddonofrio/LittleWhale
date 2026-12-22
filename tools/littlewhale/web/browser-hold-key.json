@@ -1,7 +1,7 @@
 {
   "id": "browser_hold_key",
   "name": "Browser Hold Key",
-  "summary": "Holds one key, or several together, down for some seconds, or taps a key browser_press_key does not have, such as a letter.",
+  "summary": "Holds one key, or several together, down for some seconds.",
   "category": "web",
   "source": "engine/tools/browser/plugin.mjs",
   "availability": "Offered by the engine's browser family, in a Chrome or Chromium of this machine that the engine drives.",
@@ -13,13 +13,13 @@
       "name": "key",
       "type": "string",
       "required": true,
-      "description": "A letter, a digit, a sign, or a key browser_press_key names; or several held together, such as \"Shift+w\"."
+      "description": "A letter, a digit, a sign, F1 to F12, or Enter, Escape, Tab, Backspace, Delete, Insert, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home or End; or up to four together, such as \"Shift+w\"."
     },
     {
       "name": "seconds",
       "type": "number",
-      "required": false,
-      "description": "How long to hold it, up to 10. Left out, it is tapped."
+      "required": true,
+      "description": "How long to hold it, up to 10."
     }
   ]
 }

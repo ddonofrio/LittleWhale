@@ -8,8 +8,9 @@
 import { lookup } from "node:dns/promises";
 import { existsSync, realpathSync, statSync } from "node:fs";
 import { isIP } from "node:net";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
 import { namedOrigin, permissionsOf } from "../../features/browser-agent-policy/rules.mjs";
+import { isInside, resolvePath } from "../../features/environment/rule.mjs";
 import { hostBackend } from "../../features/os-sandbox/plugin.mjs";
 import { importDsh, importDshDependencyOf } from "../../runtime/dsh.mjs";
 import { programFile } from "./chrome.mjs";
@@ -17,9 +18,9 @@ import { createSession, MAX_SHOT_EDGE, router, runAction, WORKSPACE_ORIGIN } fro
 import { pageAgentSource } from "./page-agent.js";
 import { projectServers } from "./project-servers.mjs";
 import { startBrowserProxy } from "./proxy.mjs";
-import { BrowserArgumentError, formatResult, isGlobalAddress, pictureSizeText, validatedRequest } from "./request.mjs";
+import { BrowserArgumentError, formatResult, isGlobalAddress, keptPictureText, pictureSizeText, validatedRequest } from "./request.mjs";
 import { toolText } from "./texts.mjs";
-import { FILE_HEADERS, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
+import { FILE_HEADERS, keepPicture, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-browser";
@@ -35,7 +36,10 @@ const PLAYWRIGHT = ["experimental/browser-use-playwright-mcp", "@playwright/mcp"
 
 /** Said when the model that would look at a screenshot takes no images. LittleWhale's own: Studio does not offer
  *  browser_screenshot to such a model. */
-export const NO_VISION = "browser_screenshot needs a model that takes images, and this one does not; use browser_snapshot.";
+export const NO_VISION = "browser_screenshot needs a model that takes images, and this one does not; use browser_snapshot, or give path to keep the picture in a file for one that does.";
+
+/** Said with a picture kept in a file by a model that takes no images. LittleWhale's own. */
+export const KEPT_UNSEEN = "This model takes no images, so you do not see it; use browser_snapshot to read the page.";
 
 /** browser_screenshot's value: the page line and the picture's size, and the stored picture's reference. */
 const SCREENSHOT_SCHEMA = {
@@ -225,6 +229,21 @@ export async function apply(ctx, config) {
 
   const fail = (message) => new HarnessError(message, "BROWSER");
 
+  /**
+   * Keep a screenshot in the file the model named, and say where it is. Whether the file may be outside the
+   * environment is the environment feature's to say, as for a file tool: it reads the path the family declares.
+   */
+  const keep = async (path, png, exec) => {
+    const folder = (exec.agent && (await ctx.get("workingDirectory")?.ensure(exec.agent, exec.signal))) || environment;
+    const full = resolvePath(path, folder);
+    try {
+      const { replaced } = await keepPicture(full, png);
+      return keptPictureText(isInside(folder, full) ? relative(folder, full).split(sep).join("/") : full, replaced);
+    } catch (error) {
+      throw fail(`the picture could not be kept in ${path}: ${error?.code ?? error?.message ?? error}.`);
+    }
+  };
+
   for (const id of config.tools) {
     const { description, parameters } = toolText(id, settings);
     const screenshot = id === "browser_screenshot";
@@ -253,7 +272,8 @@ export async function apply(ctx, config) {
             if (error instanceof BrowserArgumentError) throw fail(error.message);
             throw error;
           }
-          if (screenshot && !(await seesImages(exec))) throw fail(NO_VISION);
+          const sees = !screenshot || (await seesImages(exec));
+          if (!sees && !action.path) throw fail(NO_VISION);
           let session;
           try {
             session = await sessionOf(exec.agent);
@@ -269,10 +289,12 @@ export async function apply(ctx, config) {
           const formatted = formatResult(id, result, settings);
           if (formatted.error !== undefined) throw fail(formatted.error);
           if (!screenshot) return formatted.text;
+          const kept = action.path ? await keep(action.path, result.image, exec) : null;
+          if (!sees) return { text: `${formatted.text}\n${kept} ${KEPT_UNSEEN}` };
           const attachments = ctx.get("attachments");
           if (!attachments) throw fail("the browser could not keep the screenshot: no attachment store is mounted.");
           const image = await attachments.saveImage({ data: new Uint8Array(result.image), mediaType: "image/png", name: "screenshot.png" });
-          return { text: `${formatted.text}\n${pictureSizeText(result.width, result.height)}`, image: JSON.parse(JSON.stringify(image)) };
+          return { text: `${formatted.text}\n${kept ? `${kept}\n` : ""}${pictureSizeText(result.width, result.height)}`, image: JSON.parse(JSON.stringify(image)) };
         },
       }),
     );

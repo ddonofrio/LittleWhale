@@ -1,7 +1,8 @@
 // The browser tools' model-facing descriptions and parameters, read from the tool library: most are kept as Unsloth
 // Studio defines them (tools/vendor/unsloth-studio/web/browser-*.json, prompts/vendor/unsloth-studio/tools/
 // browser-*.md); the three whose Studio text speaks of its browser panel beside the chat, and of file tools the engine
-// does not offer, and browser_scroll, which turns a real wheel, are LittleWhale's adaptations, and browser_hold_key is its own
+// does not offer, browser_scroll, which turns a real wheel, browser_press_key, which presses any key, and
+// browser_screenshot, which can keep its picture in a file, are LittleWhale's adaptations, and browser_hold_key is its own
 // (tools/littlewhale/web, prompts/littlewhale/tools). A parameter whose
 // library type lists its values (`"Enter" | "Escape"`) becomes a string with an enum.
 import { readFileSync } from "node:fs";
@@ -17,7 +18,7 @@ export const TOOL_IDS = [
 ];
 
 /** The tools whose descriptions are LittleWhale's: its adaptations of Studio's, and browser_hold_key, its own. */
-export const OWN_TEXTS = ["browser_navigate", "browser_scroll", "browser_hold_key", "browser_history", "browser_tabs"];
+export const OWN_TEXTS = ["browser_navigate", "browser_scroll", "browser_press_key", "browser_hold_key", "browser_screenshot", "browser_history", "browser_tabs"];
 
 /**
  * A tool's library file and prompt file, relative to the repository's root and to prompts/.

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { callAsDeclared, toolDeclarations } from "../../definition/arguments.mjs";
 import { problemsOfFamily } from "../../definition/options.mjs";
+import { decide, refusalText } from "../../features/environment/rule.mjs";
 import { chromePrograms, firstPresent, programFile } from "./chrome.mjs";
 import family, { hasServers, PLUGIN } from "./family.mjs";
 import { TOOL_IDS } from "./texts.mjs";
@@ -15,6 +17,17 @@ test("the browser family is a sound declaration whose tools all need a Chrome or
     assert.deepEqual(tool.needs, { binary: chromePrograms() });
     assert.ok(tool.classes.some((item) => item.id === "live" && item.on === "live"), tool.id);
   }
+});
+
+test("a screenshot only reads, unless it is given a file to keep the picture in, whose path is judged as a file tool's", () => {
+  const declarations = toolDeclarations([family]);
+  const judged = (args) => callAsDeclared(declarations, "browser_screenshot", args).declaration;
+  assert.equal(judged({}).readOnly, true);
+  assert.equal(judged({ path: "shots/a.png" }).readOnly, false);
+  const at = (path, outside = "refuse") => decide({ tool: "browser_screenshot", args: { path }, declaration: judged({ path }), folder: "/work/env", outside });
+  assert.deepEqual(at("shots/a.png"), { kind: "allow" });
+  assert.deepEqual(at("../a.png"), { kind: "deny", reason: refusalText("browser_screenshot", "/work/a.png", "/work/env") });
+  assert.equal(at("/tmp/a.png", "allow-reads").kind, "deny", "reading outside does not let it write there");
 });
 
 test("compile mounts the plugin with the first browser present and the agent's browser options", () => {

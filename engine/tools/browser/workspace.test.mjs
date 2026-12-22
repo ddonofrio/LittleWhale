@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import { downloadNote, isWorkspaceUrl, scriptChangedText, scriptExpression, WORK
 import { approvalSubject, lastUserText } from "./plugin.mjs";
 import { directKeys } from "./proxy.mjs";
 import { BrowserArgumentError } from "./request.mjs";
-import { contentTypeOf, FILE_HEADERS, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
+import { contentTypeOf, FILE_HEADERS, keepPicture, MAX_WORKSPACE_FILE_BYTES, readWorkspaceFile, workspaceFile } from "./workspace.mjs";
 
 function folder(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "lw-browser-")));
@@ -45,6 +45,21 @@ test("workspace addresses, the download note, and the script expression", () => 
   assert.ok(!isWorkspaceUrl("https://example.com/"));
   assert.equal(downloadNote("a.bin"), "That address downloads a file (a.bin); the browser keeps no downloads, so nothing was saved.");
   assert.match(scriptExpression("s1", "r9", "return 1;"), /agent\.evaluate\("s1", "r9", async \(\) => \{\nreturn 1;\n\}\)/);
+});
+
+test("a picture is kept in its file, the folders made and nothing left beside it; a link is replaced, not followed", async (t) => {
+  const { root, environment } = folder(t);
+  const full = join(environment, "shots", "street", "before.png");
+  assert.deepEqual(await keepPicture(full, Buffer.from("one")), { replaced: false });
+  assert.deepEqual(await keepPicture(full, Buffer.from("two")), { replaced: true });
+  assert.equal(readFileSync(full, "utf8"), "two");
+  assert.deepEqual(readdirSync(join(environment, "shots", "street")), ["before.png"]);
+  const link = join(environment, "away.png");
+  symlinkSync(join(root, "away.png"), link);
+  await keepPicture(link, Buffer.from("three"));
+  assert.ok(lstatSync(link).isFile());
+  assert.deepEqual(readdirSync(root).sort(), ["env", "secret.txt"]);
+  await assert.rejects(keepPicture(join(root, "secret.txt", "a.png"), Buffer.from("x")));
 });
 
 test("the user's last own message is what names sites, and an approval is kept per kind and site", () => {

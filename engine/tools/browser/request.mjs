@@ -38,14 +38,17 @@ export const MAX_POINT = 100_000;
 /** The most page text the model reads from one call (`_MAX_MODEL_CHARS`). */
 export const MAX_MODEL_CHARS = 24_000;
 
-/** The named keys browser_press_key presses (`_KEYS`). */
-export const KEYS = ["Enter", "Escape", "Tab", "Backspace", "Delete", "ArrowDown", "ArrowUp", "ArrowLeft", "ArrowRight", "PageDown", "PageUp", "Home", "End", "Space"];
+/** The keys with a name, but the function keys: Studio's `_KEYS`, and Insert. */
+export const KEYS = ["Enter", "Escape", "Tab", "Backspace", "Delete", "Insert", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "PageUp", "PageDown", "Home", "End"];
+
+/** The function keys. LittleWhale's own. */
+export const FUNCTION_KEYS = Array.from({ length: 12 }, (_, index) => `F${index + 1}`);
 
 /** The keys that change what another does while they are held. LittleWhale's own, as the three below. */
 export const MODIFIERS = ["Shift", "Control", "Alt", "Meta"];
 
 /** Other names models give a key. */
-const KEY_ALIASES = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", esc: "Escape", return: "Enter", del: "Delete", ctrl: "Control", cmd: "Meta", command: "Meta", option: "Alt", spacebar: "Space" };
+const KEY_ALIASES = { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", esc: "Escape", return: "Enter", del: "Delete", ctrl: "Control", cmd: "Meta", command: "Meta", option: "Alt", spacebar: "Space", ins: "Insert", pgup: "PageUp", pgdn: "PageDown", plus: "+", minus: "-", equal: "=", comma: ",", period: ".", slash: "/", backslash: "\\", semicolon: ";", quote: "'", backquote: "`", bracketleft: "[", bracketright: "]" };
 
 /** The most keys held together: what a hand holds in a game, a modifier and two directions among them. */
 export const MAX_KEYS = 4;
@@ -110,9 +113,16 @@ export function coordinateOf(args, key) {
   return Math.round(value * 10) / 10;
 }
 
+/** Whether keys pressed together copy, cut or paste, by any of the shortcuts browsers have for it. */
+function usesClipboard(keys) {
+  const has = (...names) => names.some((name) => keys.includes(name));
+  return (has("Control", "Meta") && has("c", "v", "x", "Insert")) || (has("Shift") && has("Insert", "Delete"));
+}
+
 /**
- * The keys a call names, as Playwright's keyboard takes them: one, or several joined by "+" and held together. A
- * letter is its key, whatever its case: Shift is asked for by name. LittleWhale's own.
+ * The keys a call of browser_press_key or browser_hold_key names, as Playwright's keyboard takes them: one, or
+ * several joined by "+" and held together. A letter is its key, whatever its case: Shift is asked for by name.
+ * LittleWhale's own.
  * @param {unknown} raw
  * @returns {string[]}
  */
@@ -126,27 +136,29 @@ export function keysOf(raw) {
     const code = /^(?:key|digit)([a-z0-9])$/.exec(lower)?.[1];
     if (code) return code;
     if (/^[!-~]$/.test(wanted)) return lower;
-    return KEY_ALIASES[lower] ?? [...KEYS, ...MODIFIERS].find((item) => item.toLowerCase() === lower);
+    return KEY_ALIASES[lower] ?? [...KEYS, ...FUNCTION_KEYS, ...MODIFIERS].find((item) => item.toLowerCase() === lower);
   });
-  if (keys.some((key) => key === undefined)) fail(`key must be a letter, a digit, a sign, or one of: ${KEYS.join(", ")}; or up to ${MAX_KEYS} of them held together, such as "Shift+w".`);
+  if (keys.some((key) => key === undefined)) fail(`key must be a letter, a digit, a sign, F1 to F12, or one of: ${KEYS.join(", ")}; or up to ${MAX_KEYS} of them together, such as "Shift+w".`);
   const distinct = [...new Set(keys)];
-  if (distinct.length > MAX_KEYS) fail(`key holds at most ${MAX_KEYS} keys together.`);
+  if (distinct.length > MAX_KEYS) fail(`key takes at most ${MAX_KEYS} keys together.`);
   // The clipboard is the user's: the agent neither reads it into a page nor writes it.
-  if ((distinct.includes("Control") || distinct.includes("Meta")) && ["c", "v", "x"].some((key) => distinct.includes(key))) fail("the browser agent does not use the clipboard; write text with browser_type.");
+  if (usesClipboard(distinct)) fail("the browser agent does not use the clipboard; write text with browser_type.");
   return distinct;
 }
 
 /**
- * A ref or an x/y point, keyed with `prefix` (`_target`).
+ * A ref or an x/y point, keyed with `prefix` (`_target`). Both at once name two places, and Studio takes the ref
+ * without a word; here the call is refused, so that no action lands where the model did not mean it to.
  * @param {Record<string, unknown>} args
  * @param {string} [prefix]
  * @returns {Record<string, string | number>}
  */
 export function targetOf(args, prefix = "") {
   const ref = refOf({ ref: args[`${prefix}ref`] });
-  if (ref) return { [`${prefix}ref`]: ref };
   const x = coordinateOf(args, `${prefix}x`);
   const y = coordinateOf(args, `${prefix}y`);
+  if (ref && (x !== null || y !== null)) fail(`${prefix}ref and ${prefix}x, ${prefix}y name two places. For the point, send ${prefix}x and ${prefix}y without ${prefix}ref; for the element, send ${prefix}ref alone.`);
+  if (ref) return { [`${prefix}ref`]: ref };
   if (x === null || y === null) fail(`give ${prefix}ref from the latest snapshot, or both ${prefix}x and ${prefix}y.`);
   return { [`${prefix}x`]: x, [`${prefix}y`]: y };
 }
@@ -468,6 +480,8 @@ export function validatedRequest(name, args, rules) {
     case "browser_drag": {
       const start = targetOf(args);
       const end = targetOf(args, "to_");
+      // Nothing would move, and nothing would say so.
+      if (start.ref ? start.ref === end.to_ref : start.x === end.to_x && start.y === end.to_y) fail("the drag starts and ends at the same place; give an end away from its start.");
       return { op, ...start, ...(end.to_ref ? { toRef: end.to_ref } : { toX: end.to_x, toY: end.to_y }) };
     }
     case "browser_evaluate": {
@@ -501,27 +515,28 @@ export function validatedRequest(name, args, rules) {
       const direction = String(args.direction ?? "down").toLowerCase() || "down";
       if (direction !== "down" && direction !== "up") fail('direction must be "down" or "up".');
       const ref = refOf(args);
-      if (ref) return { op, direction, ref };
       const notches = wholeNumber(args, "notches");
+      if (ref && notches !== null) fail("ref brings that element into view, and notches turns the wheel. Send one of them.");
+      // Bringing an element into view needs no direction: one given with ref changes nothing.
+      if (ref) return { op, direction, ...targetOf(args) };
       if (notches !== null && !(notches >= 1 && notches <= MAX_NOTCHES)) fail(`notches must be a whole number from 1 to ${MAX_NOTCHES}.`);
       const placed = coordinateOf(args, "x") !== null || coordinateOf(args, "y") !== null;
       return { op, direction, ...(notches !== null ? { notches } : {}), ...(placed ? targetOf({ x: args.x, y: args.y }) : {}) };
     }
-    case "browser_press_key": {
-      const wanted = String(args.key ?? "").trim().toLowerCase();
-      const key = KEYS.find((item) => item.toLowerCase() === wanted);
-      if (!key) fail(`key must be one of: ${KEYS.join(", ")}.`);
-      return { op: "press", keys: [key], seconds: 0 };
-    }
+    case "browser_press_key":
+      return { op: "press", keys: keysOf(args.key), seconds: 0 };
     case "browser_hold_key": {
       const keys = keysOf(args.key);
       const raw = args.seconds;
-      const seconds = raw === undefined || raw === null || raw === "" ? 0 : typeof raw === "boolean" ? Number.NaN : Number(raw);
-      if (!(seconds >= 0 && seconds <= MAX_HOLD_SECONDS)) fail(`seconds must be a number from 0 to ${MAX_HOLD_SECONDS}.`);
+      const seconds = raw === undefined || raw === null || raw === "" || typeof raw === "boolean" ? Number.NaN : Number(raw);
+      if (!(seconds > 0 && seconds <= MAX_HOLD_SECONDS)) fail(`seconds must be a number above 0, up to ${MAX_HOLD_SECONDS}.`);
       return { op: "press", keys, seconds };
     }
-    case "browser_screenshot":
-      return { op: "screenshot" };
+    case "browser_screenshot": {
+      const path = String(args.path ?? "").trim();
+      if (path && !/[^/\\]\.png$/i.test(path)) fail("path must be a file whose name ends in .png, such as shots/before.png.");
+      return { op: "screenshot", ...(path ? { path } : {}) };
+    }
     case "browser_history": {
       const raw = args.limit;
       const limit = raw === undefined || raw === null || raw === "" || raw === 0 ? 20 : Math.trunc(Number(raw));
@@ -612,6 +627,16 @@ export function formatResult(name, result, rules) {
  */
 export function pictureSizeText(width, height) {
   return `The picture is ${width}x${height} pixels; browser_click, browser_move_mouse and browser_drag take x and y in these pixels.`;
+}
+
+/**
+ * The line a screenshot's result adds when its picture was kept in a file. LittleWhale's own.
+ * @param {string} shown  the file, as the model can name it to another tool
+ * @param {boolean} replaced  whether something was there before
+ * @returns {string}
+ */
+export function keptPictureText(shown, replaced) {
+  return `The picture is kept in ${shown}${replaced ? ", in place of the file that was there" : ""}.`;
 }
 
 /**

@@ -239,6 +239,7 @@
  * @property {string[]} [urls]  the arguments that name addresses, such as `["url"]`
  * @property {string[]} [commands]  the arguments that hold a command a shell runs, such as `["command"]`
  * @property {boolean} [readOnly]  true when the tool changes nothing: no file, no process, nothing outside the agent
+ * @property {string[]} [writes]  of a `readOnly` tool, the arguments that name a file it writes when a call gives them
  */
 
 /**

@@ -213,7 +213,7 @@ When an agent takes a screenshot of a page in its browser, or reads a picture fi
 - In the **whole run's journal**, the pictures an agent saw between two messages, or between two entries of [what the planner does](#what-the-planner-does), are one strip, with the agent's name and how many it saw. The newest is the first, each with the time it was seen, and a strip grows as the agent goes on. It shows 24; the button at its end brings the earlier ones. An agent launched several times in between, one subagent after another, has one strip for them all.
 - With **an agent selected**, each picture is under the step that showed it.
 
-They are there for every agent, subagents included, and again when you open the run later. A model that takes no images takes no pictures: its call is refused, and there is nothing to show.
+They are there for every agent, subagents included, and again when you open the run later. A model that takes no images is shown no picture, so there is none here; a screenshot it kept in a file is in the run's folder.
 
 ### A finished page
 

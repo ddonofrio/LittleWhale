@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  BrowserArgumentError, coordinateOf, fenced, formatResult, hostProblem, isGlobalAddress, isLoopback, MAX_MODEL_CHARS, navigationUrl, pictureSizeText, pngSize, redirectChain,
+  BrowserArgumentError, coordinateOf, fenced, formatResult, hostProblem, isGlobalAddress, isLoopback, keptPictureText, MAX_MODEL_CHARS, navigationUrl, pictureSizeText, pngSize, redirectChain,
   redirectTarget, refOf, SERVER_HINT, targetOf, UNTRUSTED_NOTE, validatedRequest, whatwgPath, withheld, workspaceFileNamed, workspacePathOf,
 } from "./request.mjs";
 
@@ -95,33 +95,80 @@ test("each tool's arguments become one action, checked as Studio checks them", (
   assert.deepEqual(validatedRequest("browser_select", { ref: "r2", value: true }, RULES), { op: "select", ref: "r2", value: "true" });
   refused(() => validatedRequest("browser_select", { ref: "r2", value: " " }, RULES), 'value is empty. Give the option text, or "true"/"false" for a checkbox.');
   refused(() => validatedRequest("browser_scroll", { direction: "left" }, RULES), 'direction must be "down" or "up".');
-  assert.deepEqual(validatedRequest("browser_press_key", { key: "enter" }, RULES), { op: "press", keys: ["Enter"], seconds: 0 });
-  refused(() => validatedRequest("browser_press_key", { key: "F5" }, RULES), "key must be one of: Enter, Escape, Tab, Backspace, Delete, ArrowDown, ArrowUp, ArrowLeft, ArrowRight, PageDown, PageUp, Home, End, Space.");
   assert.deepEqual(validatedRequest("browser_history", { limit: 500 }, RULES), { op: "history", query: "", limit: 50 });
   refused(() => validatedRequest("browser_tabs", { tab: 0 }, RULES), "tab must be the number of a tab in the list.");
   refused(() => validatedRequest("browser_tabs", { tab: 1.5 }, RULES), "tab must be a whole number.");
 });
 
-test("held keys are letters by their key, named keys by any case or common name, and several joined by +", () => {
-  const keys = (key) => validatedRequest("browser_hold_key", { key }, RULES).keys;
-  assert.deepEqual(["w", "W", "KeyW", " w ", "7", "+", "?", "up", "esc", "space"].map(keys), [["w"], ["w"], ["w"], ["w"], ["7"], ["+"], ["?"], ["ArrowUp"], ["Escape"], ["Space"]]);
-  assert.deepEqual(keys("Shift+W"), ["Shift", "w"]);
-  assert.deepEqual(keys("shift++"), ["Shift", "+"]);
-  assert.deepEqual(keys("w + ArrowLeft + w"), ["w", "ArrowLeft"]);
+/** Both key tools, which read a key the same way: one presses it once, the other holds it. */
+const KEY_TOOLS = [["browser_press_key", {}], ["browser_hold_key", { seconds: 1 }]];
+
+test("a key is any key of the keyboard, by any case or common name, and several are joined by +, pressed or held", () => {
+  for (const [tool, more] of KEY_TOOLS) {
+    const keys = (key) => validatedRequest(tool, { key, ...more }, RULES).keys;
+    assert.deepEqual(["m", "W", "KeyW", " w ", "7", "+", "?", "up", "esc", "space", "enter", "f5", "F12", "insert", "Slash", "pgdn"].map(keys), [["m"], ["w"], ["w"], ["w"], ["7"], ["+"], ["?"], ["ArrowUp"], ["Escape"], ["Space"], ["Enter"], ["F5"], ["F12"], ["Insert"], ["/"], ["PageDown"]], tool);
+    assert.deepEqual(keys("Shift+W"), ["Shift", "w"], tool);
+    assert.deepEqual(keys("shift++"), ["Shift", "+"], tool);
+    assert.deepEqual(keys("w + ArrowLeft + w"), ["w", "ArrowLeft"], tool);
+  }
+});
+
+test("a key pressed is tapped, and a key held needs its seconds", () => {
+  assert.deepEqual(validatedRequest("browser_press_key", { key: "m" }, RULES), { op: "press", keys: ["m"], seconds: 0 });
   assert.deepEqual(validatedRequest("browser_hold_key", { key: "w", seconds: "1.5" }, RULES), { op: "press", keys: ["w"], seconds: 1.5 });
+  for (const seconds of [undefined, "", 0, -1, 11, "long", true]) refused(() => validatedRequest("browser_hold_key", { key: "w", seconds }, RULES), "seconds must be a number above 0, up to 10.");
 });
 
-test("a key that is none, too many, too long a hold, and the clipboard's keys are refused", () => {
-  for (const key of ["", "F5", "wasd", "Shift+", "ñ"]) assert.throws(() => validatedRequest("browser_hold_key", { key }, RULES), /key must be a letter, a digit, a sign, or one of: Enter, /, key);
-  refused(() => validatedRequest("browser_hold_key", { key: "a+b+d+e+f" }, RULES), "key holds at most 4 keys together.");
-  for (const seconds of [-1, 11, "long", true]) refused(() => validatedRequest("browser_hold_key", { key: "w", seconds }, RULES), "seconds must be a number from 0 to 10.");
-  for (const key of ["Control+v", "cmd+C", "Meta+Shift+x"]) refused(() => validatedRequest("browser_hold_key", { key }, RULES), "the browser agent does not use the clipboard; write text with browser_type.");
+test("a key that is none, too many, and the clipboard's keys are refused, pressed or held", () => {
+  for (const [tool, more] of KEY_TOOLS) {
+    for (const key of ["", "F13", "wasd", "Shift+", "ñ"]) assert.throws(() => validatedRequest(tool, { key, ...more }, RULES), /key must be a letter, a digit, a sign, F1 to F12, or one of: Enter, /, `${tool} ${key}`);
+    refused(() => validatedRequest(tool, { key: "a+b+d+e+f", ...more }, RULES), "key takes at most 4 keys together.");
+    for (const key of ["Control+v", "cmd+C", "Meta+Shift+x", "Shift+Insert", "Control+Insert", "Shift+Delete"]) refused(() => validatedRequest(tool, { key, ...more }, RULES), "the browser agent does not use the clipboard; write text with browser_type.");
+  }
 });
 
-test("a scroll takes a ref, or the wheel's notches and a point", () => {
+/** What a call that names a place twice reads. */
+const twoPlaces = (to = "") => `${to}ref and ${to}x, ${to}y name two places. For the point, send ${to}x and ${to}y without ${to}ref; for the element, send ${to}ref alone.`;
+
+test("a click and a move take a ref or a point, and refuse both at once instead of choosing one in silence", () => {
+  for (const [tool, op] of [["browser_click", "click"], ["browser_move_mouse", "move"]]) {
+    assert.deepEqual(validatedRequest(tool, { ref: "r2" }, RULES), { op, ref: "r2" });
+    assert.deepEqual(validatedRequest(tool, { ref: "r2", x: null, y: "" }, RULES), { op, ref: "r2" });
+    assert.deepEqual(validatedRequest(tool, { x: 300, y: 200 }, RULES), { op, x: 300, y: 200 });
+    for (const both of [{ x: 300, y: 200 }, { x: 0, y: 0 }, { x: 300 }, { y: 200 }]) refused(() => validatedRequest(tool, { ref: "r2", ...both }, RULES), twoPlaces());
+    refused(() => validatedRequest(tool, { x: 300 }, RULES), "give ref from the latest snapshot, or both x and y.");
+    refused(() => validatedRequest(tool, {}, RULES), "give ref from the latest snapshot, or both x and y.");
+  }
+});
+
+test("each end of a drag is a ref or a point, in any pairing, and never both", () => {
+  const drag = (args) => validatedRequest("browser_drag", args, RULES);
+  assert.deepEqual(drag({ x: 300, y: 300, to_x: 792, to_y: 300 }), { op: "drag", x: 300, y: 300, toX: 792, toY: 300 });
+  assert.deepEqual(drag({ ref: "r2", to_ref: "r3" }), { op: "drag", ref: "r2", toRef: "r3" });
+  assert.deepEqual(drag({ ref: "r2", to_x: 792, to_y: 300 }), { op: "drag", ref: "r2", toX: 792, toY: 300 });
+  assert.deepEqual(drag({ x: 300, y: 300, to_ref: "r3" }), { op: "drag", x: 300, y: 300, toRef: "r3" });
+  refused(() => drag({ ref: "r2", x: 300, y: 300, to_x: 792, to_y: 300 }), twoPlaces());
+  refused(() => drag({ x: 300, y: 300, to_ref: "r3", to_x: 792, to_y: 300 }), twoPlaces("to_"));
+  refused(() => drag({ x: 300, y: 300 }), "give to_ref from the latest snapshot, or both to_x and to_y.");
+  for (const still of [{ x: 300, y: 300, to_x: 300, to_y: 300 }, { ref: "r2", to_ref: "2" }]) refused(() => drag(still), "the drag starts and ends at the same place; give an end away from its start.");
+});
+
+test("a screenshot is kept in a .png file when it is given one", () => {
+  const shot = (args) => validatedRequest("browser_screenshot", args, RULES);
+  assert.deepEqual(shot({}), { op: "screenshot" });
+  assert.deepEqual(shot({ path: " " }), { op: "screenshot" });
+  assert.deepEqual(shot({ path: "shots/before.png" }), { op: "screenshot", path: "shots/before.png" });
+  for (const path of ["shots/before.jpg", "shots", "shots/", "shots/.png", ".png"]) refused(() => shot({ path }), "path must be a file whose name ends in .png, such as shots/before.png.");
+  assert.equal(keptPictureText("shots/before.png", false), "The picture is kept in shots/before.png.");
+  assert.equal(keptPictureText("shots/before.png", true), "The picture is kept in shots/before.png, in place of the file that was there.");
+});
+
+test("a scroll takes a ref, or the wheel's notches and a point, and not both", () => {
   assert.deepEqual(validatedRequest("browser_scroll", {}, RULES), { op: "scroll", direction: "down" });
   assert.deepEqual(validatedRequest("browser_scroll", { direction: "up", notches: 2, x: 5, y: 6 }, RULES), { op: "scroll", direction: "up", notches: 2, x: 5, y: 6 });
-  assert.deepEqual(validatedRequest("browser_scroll", { ref: "r3", notches: 2 }, RULES), { op: "scroll", direction: "down", ref: "r3" });
+  assert.deepEqual(validatedRequest("browser_scroll", { ref: "r3", direction: "up" }, RULES), { op: "scroll", direction: "up", ref: "r3" });
+  refused(() => validatedRequest("browser_scroll", { ref: "r3", notches: 2 }, RULES), "ref brings that element into view, and notches turns the wheel. Send one of them.");
+  refused(() => validatedRequest("browser_scroll", { ref: "r3", x: 5, y: 6 }, RULES), twoPlaces());
   refused(() => validatedRequest("browser_scroll", { notches: 0 }, RULES), "notches must be a whole number from 1 to 50.");
   refused(() => validatedRequest("browser_scroll", { x: 5 }, RULES), "give ref from the latest snapshot, or both x and y.");
 });

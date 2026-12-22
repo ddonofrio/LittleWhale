@@ -9,7 +9,7 @@
 // lead there (the `lead-session` host request). The rules are rules.mjs.
 import { randomUUID } from "node:crypto";
 import { relative, sep } from "node:path";
-import { pathsOfCall } from "../../definition/arguments.mjs";
+import { declaredFor, pathsOfCall } from "../../definition/arguments.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { isInside, resolvePath } from "../environment/rule.mjs";
 import { lineCounts, unifiedDiff } from "./diff.mjs";
@@ -150,7 +150,7 @@ export async function apply(ctx, config) {
   if (config.mode === "call-history" || config.mode === "turn-summary") {
     const follows = (exec) => {
       if (exec.parent !== undefined || !exec.agent) return null;
-      const declaration = tools[exec.name];
+      const declaration = declaredFor(tools[exec.name], exec.arguments ?? {});
       if (config.mode === "call-history") return mayChange(declaration) ? { extra: callPaths(declaration, exec.arguments, config.environment) } : null;
       // turn-summary: the lead's file tools, and only when no git snapshot covers the turn.
       if (store.git || exec.agent.session?.header?.parentSession || !isFileTool(declaration)) return null;

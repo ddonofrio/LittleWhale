@@ -1,7 +1,8 @@
 // What a tool's arguments are, as its family declares them (`tools[]` in a family.mjs): which arguments name files
 // or folders (`paths`), which name addresses (`urls`), which hold a command a shell runs (`commands`), and whether
 // the tool changes nothing (`readOnly`); or, for a tool a feature registers as another name for a tool (an alias),
-// that tool and the templates its arguments are filled from (`as`). This module checks those declarations, reads,
+// that tool and the templates its arguments are filled from (`as`). A tool that only reads unless a call names a file
+// for it to write, as a screenshot kept in a file, declares that argument in `writes`. This module checks those declarations, reads,
 // from a call's arguments, the values each declared argument holds, and turns a call of a tool declared as another
 // into the call it makes. It decides nothing about them: the environment and permission features do, from what it
 // returns, so that no rule keeps a list of argument names of its own.
@@ -121,6 +122,19 @@ export function commandsOfCall(tool, args = {}) {
   return (tool?.commands ?? []).flatMap((arg) => valuesAt(args, arg));
 }
 
+/**
+ * A declaration as it holds for one call: a tool that only reads does change something when the call gives one of the
+ * arguments it `writes` to.
+ * @template {Declaration | undefined} T
+ * @param {T} declaration
+ * @param {Record<string, unknown>} [args]
+ * @returns {T}
+ */
+export function declaredFor(declaration, args = {}) {
+  if (!declaration?.readOnly || !declaration.writes?.some((arg) => valuesAt(args, arg).length)) return declaration;
+  return { ...declaration, readOnly: false };
+}
+
 /** A placeholder of an argument template: `{name}`, an argument of the call the template is filled from. */
 export const PLACEHOLDER = /\{([A-Za-z_][A-Za-z0-9_-]*)\}/g;
 
@@ -160,13 +174,14 @@ export function mapArguments(templates, args) {
  * What a tool declares about its arguments: the arguments that name paths, addresses and commands, and whether it
  * changes nothing; or, for a tool that is another name for a tool (an alias a feature registers), `as`: that tool,
  * and the templates its arguments are filled from (`mapArguments`).
- * @typedef {{ paths?: (string | { arg: string, as?: string })[], urls?: string[], commands?: string[], readOnly?: boolean } | { as: { tool: string, arguments: Record<string, unknown> } }} Declaration
+ * @typedef {{ paths?: (string | { arg: string, as?: string })[], urls?: string[], commands?: string[], readOnly?: boolean, writes?: string[] } | { as: { tool: string, arguments: Record<string, unknown> } }} Declaration
  */
 
 /**
  * The call a tool call is judged as: a call of a tool declared as another (`as`) is the call of that tool with the
  * arguments it receives, through every such step; any other call is itself. Its declaration is the judged tool's,
- * and none when the steps go round in a circle, so that a rule that fails closed refuses it.
+ * as it holds for this call (`declaredFor`), and none when the steps go round in a circle, so that a rule that fails
+ * closed refuses it.
  * @param {Record<string, Declaration>} declarations  the declarations of the calling agent's tools, by name
  * @param {string} name
  * @param {Record<string, unknown>} args
@@ -181,7 +196,7 @@ export function callAsDeclared(declarations, name, args) {
     const { tool, arguments: templates } = declarations[call.name].as;
     call = { name: tool, args: mapArguments(templates, call.args) };
   }
-  return { ...call, declaration: declarations[call.name] };
+  return { ...call, declaration: declaredFor(declarations[call.name], call.args) };
 }
 
 /**
@@ -193,7 +208,7 @@ export function toolDeclarations(families = []) {
   const table = {};
   for (const family of families) {
     for (const tool of family.tools ?? []) {
-      table[tool.id] = { paths: [...(tool.paths ?? [])], urls: [...(tool.urls ?? [])], commands: [...(tool.commands ?? [])], readOnly: tool.readOnly === true };
+      table[tool.id] = { paths: [...(tool.paths ?? [])], urls: [...(tool.urls ?? [])], commands: [...(tool.commands ?? [])], readOnly: tool.readOnly === true, ...(tool.writes ? { writes: [...tool.writes] } : {}) };
     }
   }
   return table;
@@ -201,7 +216,7 @@ export function toolDeclarations(families = []) {
 
 /**
  * Everything wrong with what one tool declares about its arguments.
- * @param {{ id?: string, paths?: unknown, urls?: unknown, commands?: unknown, readOnly?: unknown }} tool
+ * @param {{ id?: string, paths?: unknown, urls?: unknown, commands?: unknown, readOnly?: unknown, writes?: unknown }} tool
  * @param {string} path  where the tool is, such as `tools[2]`
  * @returns {{ path: string, message: string }[]}
  */
@@ -219,7 +234,7 @@ export function problemsOfArguments(tool, path) {
       });
     }
   }
-  for (const key of ["urls", "commands"]) {
+  for (const key of ["urls", "commands", "writes"]) {
     if (tool[key] === undefined) continue;
     if (!Array.isArray(tool[key]) || !tool[key].every(place)) {
       problems.push({ path: `${path}.${key}`, message: `The ${key} of tool ${name} must be an array of argument places, such as ["url"].` });

@@ -10,6 +10,8 @@ So a change to a workflow's texts (its nodes or arrows, a harness's swarms, serv
 
 A new per-agent option changes the print of what the model reads (`reading` in `record.json`) even where it is off and the model reads the same. Then the print alone is written again, once it is shown that without the new option it is still the recorded one.
 
+So does a tool whose library file moved, as one LittleWhale starts to adapt does: an agent names its tools by path. The print alone is written again when, with the old path put back, it is still the recorded one, and no agent that has the tool ran in the entry's example run, so that nothing in the entry was made with the tool as it was. Otherwise the entry is refreshed.
+
 ## Refreshing an entry
 
 An entry is written by a training, scrubbed, in the home of the one who runs it; carrying it is a copy.

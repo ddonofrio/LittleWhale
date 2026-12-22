@@ -21,7 +21,7 @@ import { checkedAnswer } from "./answers.mjs";
 import { holdKeys, NOTCH_PX, TAP_MS, turnWheel } from "./input.mjs";
 import { pageAgentSource } from "./page-agent.js";
 import { waitForPage } from "./page-wait.mjs";
-import { MODIFIERS, pngSize, redirectChain, serverGoneText, withheld } from "./request.mjs";
+import { FUNCTION_KEYS, MODIFIERS, pngSize, redirectChain, serverGoneText, withheld } from "./request.mjs";
 
 /** The host the environment's files are served under to the agent's browser; `.invalid` never resolves. */
 export const WORKSPACE_HOST = "workspace.littlewhale.invalid";
@@ -1101,10 +1101,10 @@ export async function perform(session, action, run) {
   if (activates && !TEXT_ROLES.has(info.role)) gates.push(gateElement("click", gated, here, policy, permissions));
   // Deleting is editing: a password or card field the agent can't type into it can't empty either.
   // A letter, a digit or a sign writes in a field, and elsewhere it is an app's shortcut that nothing names, as a
-  // point of a canvas is.
+  // point of a canvas is; so is a function key.
   const writes = pressed.some((key) => key.length === 1 || key === "Space");
   if (writes) gates.push(gateElement("type", gated, here, policy, permissions));
-  const shortcut = pressed.some((key) => key.length === 1) && !TEXT_ROLES.has(info.role) ? gateUnlabelled({ role: "element", name: "", href: "", tag: `key ${pressed.join("+")}` }, here, permissions, session.opaqueHosts) : null;
+  const shortcut = pressed.some((key) => key.length === 1 || FUNCTION_KEYS.includes(key)) && !TEXT_ROLES.has(info.role) ? gateUnlabelled({ role: "element", name: "", href: "", tag: `key ${pressed.join("+")}` }, here, permissions, session.opaqueHosts) : null;
   if (shortcut) gates.push(shortcut);
   if (pressed.includes("Backspace") || pressed.includes("Delete")) {
     gates.push(gateElement("type", gated, here, policy, permissions));

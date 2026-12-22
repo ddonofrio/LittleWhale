@@ -2,8 +2,10 @@
 // a small site on the loopback interface (site.mjs). Every test names browser-agent-policy, whose
 // `browserLocalOrigins` lets the browser open the site: any other loopback address is refused.
 import assert from "node:assert/strict";
-import { call, covers, say, test } from "../../../testing/index.mjs";
-import { UNTRUSTED_NOTE } from "../request.mjs";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { call, covers, say, test, toolResults } from "../../../testing/index.mjs";
+import { pngSize, UNTRUSTED_NOTE } from "../request.mjs";
 import { browserHarness, closedPort, everySite, LONG_CHARS, refIn, results, SECRET, startSite } from "./site.mjs";
 
 const once = () => ({ choice: "once" });
@@ -155,6 +157,20 @@ test("browser_snapshot with a ref reads only that element", async (t) => {
   assert.doesNotMatch(part, /mammals/);
 });
 
+test("a snapshot and a search show the words on a control that its label leaves out, and no word twice", async (t) => {
+  covers(t, "tool.browser_snapshot:shown-text");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    tools: ["browser_navigate", "browser_snapshot", "browser_find"],
+    script: [call("browser_navigate", { url: `${site.main}/labels` }), call("browser_snapshot", {}), call("browser_find", { query: "23 m" }), say("Done.")],
+  });
+  await h.send(`Open ${site.main}/labels`);
+  const [, page, found] = results(h);
+  const lines = page.split("\n").filter((line) => /^\[r\d+\]/.test(line)).map((line) => line.replace(/^\[r\d+\] /, ""));
+  assert.deepEqual(lines, ['button "Camera height" text="23 m"', 'button "Open the map"', 'button "Close"', 'button "Plain"', 'link "Whale facts, all of them" -> /facts', 'password "Password" filled']);
+  assert.match(found, /button "Camera height" text="23 m"/);
+});
+
 test("browser_snapshot with no page open says to navigate first", async (t) => {
   covers(t, "tool.browser_snapshot:failure");
   const site = await startSite(t);
@@ -260,6 +276,34 @@ test("browser_drag moves an item onto a drop zone; without an end it says what t
   const [, dropped, missing] = results(h);
   assert.match(dropped, /\nDropped\n/);
   assert.equal(missing, "Error: give to_ref from the latest snapshot, or both to_x and to_y.");
+});
+
+test("browser_drag goes from a ref to a point or from a point to a ref, and a start given twice is refused before the mouse moves", async (t) => {
+  covers(t, "tool.browser_drag:valid", "tool.browser_drag:invalid-arguments");
+  const site = await startSite(t);
+  const refs = {};
+  const h = await browserHarness(t, site, {
+    tools: ["browser_navigate", "browser_find", "browser_drag"],
+    script: [
+      call("browser_navigate", { url: `${site.main}/drag` }),
+      call("browser_find", { query: "Item" }),
+      (request) => {
+        refs.item = refIn(request, /text "Item"/);
+        return call("browser_drag", { ref: refs.item, x: 40, y: 28, to_x: 100, to_y: 120 });
+      },
+      () => call("browser_drag", { ref: refs.item, to_x: 100, to_y: 120 }),
+      call("browser_navigate", { url: "reload" }),
+      call("browser_find", { query: "Drop zone" }),
+      (request) => call("browser_drag", { x: 40, y: 28, to_ref: refIn(request, /text "Drop zone"/) }),
+      say("Done."),
+    ],
+  });
+  await h.send(`Open ${site.main}/drag`);
+  const [, , twice, fromRef, again, , toRef] = results(h);
+  assert.equal(twice, "Error: ref and x, y name two places. For the point, send x and y without ref; for the element, send ref alone.");
+  assert.match(fromRef, /\nDropped\n/);
+  assert.match(again, /\nNot dropped\n/);
+  assert.match(toRef, /\nDropped\n/);
 });
 
 test("browser_type replaces what a field holds", async (t) => {
@@ -387,7 +431,7 @@ test("browser_press_key Enter in a field sends its form; a key it does not know 
     script: [
       call("browser_navigate", { url: `${site.main}/form` }),
       (request) => call("browser_type", { ref: refIn(request, /textbox "Query"/), text: "orca" }),
-      call("browser_press_key", { key: "F5" }),
+      call("browser_press_key", { key: "Submit" }),
       call("browser_press_key", { key: "Enter" }),
       say("Done."),
     ],
@@ -411,7 +455,7 @@ test("a page that acts while a key is down, on the wheel, and on a drag is drive
       call("browser_navigate", { url: `${site.main}/drive` }),
       call("browser_hold_key", { key: "d", seconds: 1 }),
       call("browser_hold_key", { key: "Shift+d", seconds: 1 }),
-      call("browser_hold_key", { key: "h" }),
+      call("browser_press_key", { key: "h" }),
       call("browser_scroll", { direction: "up", notches: 3, x: 300, y: 200 }),
       call("browser_drag", { x: 300, y: 200, to_x: 360, to_y: 170 }),
       call("browser_move_mouse", { x: 100, y: 100 }),
@@ -434,8 +478,33 @@ test("a page that acts while a key is down, on the wheel, and on a drag is drive
   assert.equal(clicked.untrusted, 0, "all of it is real input");
 });
 
+test("any key reaches the page's own handlers: a letter pressed, a letter held, a function key, a sign, and keys together", async (t) => {
+  covers(t, "tool.browser_press_key:any-key", "tool.browser_hold_key:valid");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    policy: { browserPermissions: [everySite("allow")] },
+    tools: ["browser_navigate", "browser_press_key", "browser_hold_key"],
+    script: [
+      call("browser_navigate", { url: `${site.main}/keys` }),
+      call("browser_press_key", { key: "m" }),
+      call("browser_hold_key", { key: "w", seconds: 0.8 }),
+      call("browser_press_key", { key: "F2" }),
+      call("browser_press_key", { key: "?" }),
+      call("browser_press_key", { key: "Shift+a" }),
+      say("Done."),
+    ],
+  });
+  await h.send(`Open ${site.main}/keys`);
+  const told = results(h).slice(1).map((text) => JSON.parse(/Keys: (\{.*\})/.exec(text)[1]));
+  assert.deepEqual(told[0].seen, ["down m", "up m"]);
+  assert.ok(told[0].held < 500, `a press lasted ${told[0].held} ms`);
+  assert.deepEqual(told[1].seen.slice(2), ["down w", "up w"]);
+  assert.ok(told[1].held >= 780, `a hold of 800 ms lasted ${told[1].held} ms`);
+  assert.deepEqual(told.at(-1).seen.slice(4), ["down F2", "up F2", "down ?", "up ?", "down Shift", "down A", "up A", "up Shift"]);
+});
+
 test("a letter outside a field asks once on a site, as an unlabelled click does; in a password field it is refused", async (t) => {
-  covers(t, "tool.browser_hold_key:boundary", "tool.browser_hold_key:invalid-arguments");
+  covers(t, "tool.browser_hold_key:boundary", "tool.browser_hold_key:invalid-arguments", "tool.browser_press_key:boundary");
   const site = await startSite(t);
   const asked = [];
   let color;
@@ -448,15 +517,15 @@ test("a letter outside a field asks once on a site, as an unlabelled click does;
     },
     script: [
       call("browser_navigate", { url: `${site.main}/drive` }),
-      call("browser_hold_key", { key: "h" }),
-      call("browser_hold_key", { key: "h" }),
-      call("browser_hold_key", { key: "wasd" }),
+      call("browser_press_key", { key: "h" }),
+      call("browser_hold_key", { key: "h", seconds: 0.1 }),
+      call("browser_hold_key", { key: "wasd", seconds: 1 }),
       call("browser_navigate", { url: `${site.main}/form` }),
       (request) => {
         color = refIn(request, /combobox "color"/);
         return call("browser_click", { ref: refIn(request, /password "New password"/) });
       },
-      call("browser_hold_key", { key: "a" }),
+      call("browser_hold_key", { key: "a", seconds: 0.1 }),
       () => call("browser_click", { ref: color }),
       call("browser_press_key", { key: "ArrowDown" }),
       say("Done."),
@@ -547,6 +616,55 @@ test("browser_screenshot returns the visible page as an image, with its size for
   assert.ok(shot.data.message.content.some((block) => block.type === "image"));
 });
 
+test("browser_screenshot with a path shows the picture and keeps it as a PNG, which read_image opens", async (t) => {
+  covers(t, "tool.browser_screenshot:kept");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    agents: [{ tools: ["browser_navigate", "browser_screenshot", "read_image"], input: ["text", "image"] }],
+    script: [
+      call("browser_navigate", { url: `${site.main}/` }),
+      call("browser_screenshot", { path: "shots/street/before.png" }),
+      call("read_image", { file_path: "shots/street/before.png" }),
+      call("browser_screenshot", { path: "shots/street/before.png" }),
+      say("Done."),
+    ],
+  });
+  await h.send(`Open ${site.main}/`);
+  const [, kept, opened, again] = toolResults(h.requests().at(-1)).map((result) => result.text);
+  assert.match(kept, /\nThe picture is kept in shots\/street\/before\.png\.\nThe picture is 1024x768 pixels;/);
+  assert.doesNotMatch(opened, /^Error/);
+  assert.match(again, /kept in shots\/street\/before\.png, in place of the file that was there\./);
+  assert.deepEqual(pngSize(await readFile(join(h.folder, "shots/street/before.png"))), [1024, 768]);
+  const images = h.requests().at(-1).body.messages.flatMap((message) => (Array.isArray(message.content) ? message.content.filter((part) => part?.type === "image_url") : []));
+  assert.equal(images.length, 3, "each of the three was shown");
+});
+
+test("browser_screenshot keeps no picture outside the environment", async (t) => {
+  covers(t, "tool.browser_screenshot:boundary");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    features: ["environment"],
+    options: { environment: { outside: "refuse" } },
+    agents: [{ tools: ["browser_navigate", "browser_screenshot"], input: ["text", "image"] }],
+    script: [call("browser_navigate", { url: `${site.main}/` }), call("browser_screenshot", { path: "../lw-away.png" }), say("Done.")],
+  });
+  await h.send(`Open ${site.main}/`);
+  assert.match(results(h)[1], /browser_screenshot was refused: \S+lw-away\.png is outside this agent's folder/);
+  await assert.rejects(readFile(join(h.folder, "../lw-away.png")), { code: "ENOENT" });
+});
+
+test("a model that takes no images keeps a picture for one that does, and is told it does not see it", async (t) => {
+  covers(t, "tool.browser_screenshot:kept");
+  const site = await startSite(t);
+  const h = await browserHarness(t, site, {
+    agents: [{ tools: ["browser_navigate", "browser_screenshot"], input: ["text"] }],
+    script: [call("browser_navigate", { url: `${site.main}/` }), call("browser_screenshot", { path: "page.png" }), say("Done.")],
+  });
+  await h.send(`Open ${site.main}/`);
+  assert.ok(results(h)[1].endsWith("\nThe picture is kept in page.png. This model takes no images, so you do not see it; use browser_snapshot to read the page."));
+  assert.deepEqual(pngSize(await readFile(join(h.folder, "page.png"))), [1024, 768]);
+});
+
 test("browser_screenshot for a model that takes no images is refused with a pointer to browser_snapshot", async (t) => {
   covers(t, "tool.browser_screenshot:failure");
   const site = await startSite(t);
@@ -555,7 +673,7 @@ test("browser_screenshot for a model that takes no images is refused with a poin
     script: [call("browser_navigate", { url: `${site.main}/` }), call("browser_screenshot", {}), say("Done.")],
   });
   await h.send(`Open ${site.main}/`);
-  assert.equal(results(h)[1], "Error: browser_screenshot needs a model that takes images, and this one does not; use browser_snapshot.");
+  assert.equal(results(h)[1], "Error: browser_screenshot needs a model that takes images, and this one does not; use browser_snapshot, or give path to keep the picture in a file for one that does.");
 });
 
 test("browser_history lists the pages the agent's browser opened, newest first", async (t) => {

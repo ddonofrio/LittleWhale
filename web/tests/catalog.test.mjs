@@ -309,7 +309,7 @@ const TOOL = {
   click: "vendor/unsloth-studio/web/browser-click.json",
   type: "vendor/unsloth-studio/web/browser-type.json",
   drag: "vendor/unsloth-studio/web/browser-drag.json",
-  pressKey: "vendor/unsloth-studio/web/browser-press-key.json",
+  pressKey: "littlewhale/web/browser-press-key.json",
   evaluate: "vendor/unsloth-studio/web/browser-evaluate.json",
 };
 const READER = ["read", "glob", "grep"];

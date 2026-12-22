@@ -6,13 +6,30 @@
 //
 // Ported from Unsloth Studio (AGPL-3.0, commit 2453070ae4802f4e14ecffd10e593c613a1f70f8):
 // studio/frontend/src/features/browser/agent/page-agent.ts, with its TypeScript types removed: the snapshot's text
-// format, the refs, the limits, and the errors are Studio's. Studio's keys, wheel, and mouse at a point are events this
+// format, the refs, the limits, and the errors are Studio's, but the words on a control that its name leaves out
+// (`text="23 m"`), which are LittleWhale's. Studio's keys, wheel, and mouse at a point are events this
 // script makes up; here they are the browser's own input (input.mjs), and this script only checks what they will meet. The command protocol
 // (`AgentCommand`, `AgentAnswer`, `ElementInfo`) is described in that file.
 
+/**
+ * What a control shows that its name does not say, or "" when the name says it all: the label a page gives it for
+ * screen readers can leave out words a person sees on it, such as the "23 m" on a button named "Height". Words are
+ * compared whole and without case; a lone sign, or the x that closes, is an icon and not words. LittleWhale's
+ * own, shipped to the page with installPageAgent, so it uses nothing from outside its body.
+ * @param {string} name
+ * @param {string} text  the words seen on it
+ * @returns {string}
+ */
+export function wordsBeyondName(name, text) {
+  const words = (value) => value.toLowerCase().split(/\s+/).map((word) => word.replace(/^[("'\[]+|[)"'\].,:;!?…]+$/g, "")).filter(Boolean);
+  const seen = text.replace(/\s+/g, " ").trim();
+  if (!/[\p{L}\p{N}]/u.test(seen) || /^x$/i.test(seen)) return "";
+  return ` ${words(name).join(" ")} `.includes(` ${words(seen).join(" ")} `) ? "" : seen;
+}
+
 /** Returns the agent it built, so the proxied frame keeps its own reference rather than trusting
  *  KEY, which a page script can define before the agent arrives. */
-export function installPageAgent() {
+export function installPageAgent(wordsBeyondName) {
   const KEY = Symbol.for("unsloth.agent");
   const host = window;
   const VIEW_CHARS = 8000;
@@ -263,9 +280,23 @@ export function installPageAgent() {
     }
     return { ok: true, ...view() };
   };
+  // LittleWhale's: the words on a control that its name leaves out. A field's and a list's own words are its value.
+  const shownBeyondName = (el, role) => {
+    const tag = el.tagName.toLowerCase();
+    if (!el.hasAttribute("aria-label") && !el.hasAttribute("aria-labelledby") && !el.labels?.length)
+      return "";
+    if (tag === "textarea" || tag === "select" || ["textbox", "searchbox", "password", "combobox", "spinbutton"].includes(role))
+      return "";
+    if (tag === "input")
+      return role === "button" && el.type !== "image" ? clean(wordsBeyondName(nameOf(el, Infinity), el.value ?? "")) : "";
+    return clean(wordsBeyondName(nameOf(el, Infinity), visibleText(el)));
+  };
   const stateOf = (el, role) => {
     const parts = [];
     const tag = el.tagName.toLowerCase();
+    const beyond = shownBeyondName(el, role);
+    if (beyond)
+      parts.push(`text=${quoted(beyond)}`);
     if (tag === "input" || tag === "textarea") {
       const field = el;
       if (role === "checkbox" || role === "radio")
@@ -1355,5 +1386,5 @@ export function installPageAgent() {
   return agent;
 }
 export function pageAgentSource() {
-  return `(${installPageAgent.toString()})();`;
+  return `(${installPageAgent.toString()})(${wordsBeyondName.toString()});`;
 }

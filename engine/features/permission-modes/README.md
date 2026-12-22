@@ -11,7 +11,7 @@ The starting point of every tool call's permission decision, per agent: refuse c
 | `permissionMode` | select, per agent | `read-only`, `ask`, `auto`, `rules`, `off`, `full`. Presets: `littlewhale`, `unsloth` auto; `deepseek`, `kilo` rules |
 | `sessionModeOverride` | toggle | A client may change a live session's mode with `node.command("permission-mode", { session, mode })` |
 
-Each mode is a base table of permission rules ([`rule.mjs`](rule.mjs)), read before the agent's own: `read-only` denies every tool not declared `readOnly`; `ask` asks about everything but the agent's notes, plans, and context, its task tools with them; `auto` classifies everything but read-only tools and those; `rules` adds nothing; `off` allows everything but classifies shells that run without OS isolation; `full` allows everything. The permission rules can override any of them, and the environment feature decides first in every mode.
+Each mode is a base table of permission rules ([`rule.mjs`](rule.mjs)), read before the agent's own: `read-only` denies every tool not declared `readOnly`, and a call that gives such a tool a file to write (`browser_screenshot` with `path`); `ask` asks about everything but the agent's notes, plans, and context, its task tools with them; `auto` classifies everything but read-only tools and those; `rules` adds nothing; `off` allows everything but classifies shells that run without OS isolation; `full` allows everything. The permission rules can override any of them, and the environment feature decides first in every mode.
 
 ## How it works
 

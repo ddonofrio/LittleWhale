@@ -1,5 +1,5 @@
 // A small website on the loopback interface for the browser's end-to-end tests: links, forms (a search, a post, a
-// sign-in, a password field, an upload), a dialog, a canvas, a hover menu, a drag and drop, a long page, a page driven by held keys, the wheel and drags, a page that
+// sign-in, a password field, an upload), a dialog, a canvas, a hover menu, a drag and drop, a long page, a page driven by held keys, the wheel and drags, a page that tells the keys it got, labels that hide what a control shows, a page that
 // writes the fence's name, a popup, redirects, a download, a text any origin may read, and a WebSocket handshake. Two origins: the main one and an `other` one, so a
 // test can name one and not the other. Both close when the test ends. And the step helpers the tests share.
 import { createHash } from "node:crypto";
@@ -78,6 +78,24 @@ view.addEventListener("lostpointercapture", () => { from = null; });
 view.addEventListener("click", (e) => { seen(e); state.clicks += 1; });
 const frame = (now) => { if (keys.has("KeyD")) state.x += ((now - last) / 1000) * (keys.has("ShiftLeft") ? 400 : 100); last = now; const text = "State: " + JSON.stringify(state); const out = document.getElementById("out"); if (out.textContent !== text) out.textContent = text; requestAnimationFrame(frame); };
 requestAnimationFrame(frame);`,
+      ),
+    }),
+    // Which keys went down and up, with the shift, and how long the last one was down.
+    "/keys": () => ({
+      html: page(
+        "Keys",
+        `<p id="out">Keys: none</p>`,
+        `const seen = []; const since = {}; let held = 0;
+const show = () => { document.getElementById("out").textContent = "Keys: " + JSON.stringify({ seen, held }); };
+addEventListener("keydown", (e) => { if (e.repeat) return; since[e.code] = performance.now(); seen.push("down " + e.key); show(); });
+addEventListener("keyup", (e) => { held = Math.round(performance.now() - since[e.code]); seen.push("up " + e.key); show(); });`,
+      ),
+    }),
+    // Controls whose label for screen readers says other words than they show, the same, or fewer.
+    "/labels": () => ({
+      html: page(
+        "Labels",
+        `<button aria-label="Camera height">23 m</button><button aria-label="Open the map">Open the map</button><button aria-label="Close">×</button><button>Plain</button><a href="/facts" aria-label="Whale facts, all of them">Whale facts</a><label>Password <input type="password" value="hunter2"></label>`,
       ),
     }),
     "/long": () => ({ html: page("Long", `<p>${"Krill swarm. ".repeat(Math.ceil(LONG_CHARS / 13)).slice(0, LONG_CHARS)}</p><p id="end">The end of the long page.</p>`) }),

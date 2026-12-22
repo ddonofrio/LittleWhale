@@ -1,0 +1,19 @@
+{
+  "id": "browser_press_key",
+  "name": "Browser Press Key",
+  "summary": "Presses any key of a keyboard once, or several together, on the focused element or the page.",
+  "category": "web",
+  "source": "engine/tools/browser/plugin.mjs; adapts Unsloth Studio's browser_press_key (studio/backend/core/inference/browser_agent.py:257, AGPL-3.0)",
+  "availability": "Offered by the engine's browser family, in a Chrome or Chromium of this machine that the engine drives with real input, where Unsloth Studio's page script makes up the events.",
+  "experimental": false,
+  "prompt": "littlewhale/tools/browser-press-key.md",
+  "guidance": [],
+  "parameters": [
+    {
+      "name": "key",
+      "type": "string",
+      "required": true,
+      "description": "A letter, a digit, a sign, F1 to F12, or Enter, Escape, Tab, Backspace, Delete, Insert, Space, ArrowUp, ArrowDown, ArrowLeft, ArrowRight, PageUp, PageDown, Home or End; or up to four together, such as \"Shift+w\"."
+    }
+  ]
+}

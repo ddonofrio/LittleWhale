@@ -72,7 +72,7 @@ before(async () => {
   const provider = await api("POST", "/api/providers", { kind: "custom", name: "Scripted", baseURL: model.baseURL, api: "openai" });
   const models = [{ providerId: provider.id, modelId: "team" }];
   const lead = await api("POST", "/api/agents", { name: "Lead", models, prompts: [{ text: "You lead." }], tools: ["littlewhale/agents/subagent.json"] });
-  const checker = await api("POST", "/api/agents", { name: "Checker", models, prompts: [{ text: "You check pages." }], tools: ["browser-navigate", "browser-screenshot", "browser-click"].map((name) => `vendor/unsloth-studio/web/${name}.json`).concat("vendor/deepseek-harness/media/read-image.json") });
+  const checker = await api("POST", "/api/agents", { name: "Checker", models, prompts: [{ text: "You check pages." }], tools: ["browser-navigate", "browser-screenshot"].map((name) => `littlewhale/web/${name}.json`).concat("vendor/unsloth-studio/web/browser-click.json").concat("vendor/deepseek-harness/media/read-image.json") });
   const swarm = await api("POST", "/api/swarms", { name: "Pair", agents: [{ agentId: lead.id, startOnLaunch: true }, { agentId: checker.id }], subagents: { enabled: true, agentIds: [checker.id], parallel: 1, serial: 10, stopOthers: false } });
   const harness = await api("POST", "/api/harnesses", { name: "Pair", swarmIds: [swarm.id] });
   const workflow = await api("POST", "/api/workflows", {

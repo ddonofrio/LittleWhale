@@ -41,8 +41,9 @@ const CLASSES = {
   // `workspace`: a file of the environment; `history-moves`: back, forward, reload. `limits`: the visible part of a
   // long page. `watched`: a window the user watches, tested by hand.
   browser_navigate: [VALID, { id: "workspace", on: "scripted" }, { id: "history-moves", on: "scripted" }, INVALID, FAILURE, BOUNDARY, { id: "limits", on: "scripted" }, { id: "watched", on: "manual" }, LIVE],
-  // `full-page` and `ref`: the whole page, one element's subtree. `limits`: the 24 000-character cap.
-  browser_snapshot: [VALID, { id: "full-page", on: "scripted" }, { id: "ref", on: "scripted" }, FAILURE, { id: "limits", on: "scripted" }, LIVE],
+  // `full-page` and `ref`: the whole page, one element's subtree. `shown-text`: words on a control that its name
+  // leaves out. `limits`: the 24 000-character cap.
+  browser_snapshot: [VALID, { id: "full-page", on: "scripted" }, { id: "ref", on: "scripted" }, { id: "shown-text", on: "scripted" }, FAILURE, { id: "limits", on: "scripted" }, LIVE],
   browser_find: [VALID, INVALID, LIVE],
   // `point`: x and y of a screenshot; `boundary`: a consequential click asks.
   browser_click: [VALID, { id: "point", on: "scripted" }, INVALID, FAILURE, BOUNDARY, LIVE],
@@ -55,13 +56,17 @@ const CLASSES = {
   // `ref`: an element brought into view.
   // `wheel`: notches over a point, which the page takes.
   browser_scroll: [VALID, { id: "ref", on: "scripted" }, { id: "wheel", on: "scripted" }, INVALID, LIVE],
-  browser_press_key: [VALID, INVALID, LIVE],
-  // `together`: several keys held at once; `boundary`: a letter outside a field asks as an unlabelled click does.
+  // `any-key`: a letter, a sign, a function key, and keys together. `boundary`, here and for browser_hold_key: a
+  // letter outside a field asks as an unlabelled click does.
+  browser_press_key: [VALID, { id: "any-key", on: "scripted" }, INVALID, BOUNDARY, LIVE],
+  // `together`: several keys held at once.
   browser_hold_key: [VALID, { id: "together", on: "scripted" }, INVALID, BOUNDARY, LIVE],
   // `boundary`: every script asks; `limits`: a long return value is cut.
   browser_evaluate: [VALID, INVALID, BOUNDARY, { id: "limits", on: "scripted" }, LIVE],
   // `failure`: a model that takes no images.
-  browser_screenshot: [VALID, FAILURE, LIVE],
+  // `kept`: the picture in a file, which another agent opens; `boundary`: a file outside the environment
+  // (environment feature).
+  browser_screenshot: [VALID, { id: "kept", on: "scripted" }, FAILURE, BOUNDARY, LIVE],
   // `boundary`: reading the history follows browserHistory.
   browser_history: [VALID, BOUNDARY, LIVE],
   // `switch`: the agent moves to another tab.
@@ -76,6 +81,8 @@ export default {
     when: "the harness gives it a browser (browser-agent-policy browserAgent) and its network is not denied (network-egress shellNetwork)",
     needs: NEEDS,
     ...(["browser_snapshot", "browser_find", "browser_screenshot", "browser_history", "browser_tabs"].includes(id) ? { readOnly: true } : {}),
+    // The file a screenshot is kept in, checked as a file tool's.
+    ...(id === "browser_screenshot" ? { paths: ["path"], writes: ["path"] } : {}),
     classes: CLASSES[id],
   })),
   /**

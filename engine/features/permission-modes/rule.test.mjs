@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { decide } from "../permission-rules/rule.mjs";
 import { baseTable, foldMode, NEVER_GATED } from "./rule.mjs";
 
 const TOOLS = { read: { readOnly: true }, write: {}, bash: { commands: ["command"] }, todo_write: {} };
@@ -7,6 +8,14 @@ const rule = (permission, action) => ({ permission, pattern: "*", action, source
 
 test("read-only allows everything but refuses each tool that may change something", () => {
   assert.deepEqual(baseTable("read-only", TOOLS), [rule("*", "allow"), rule("edit", "deny"), rule("bash", "deny"), rule("todo_write", "deny")]);
+});
+
+test("read-only lets a tool look, and refuses it a file to write", () => {
+  const declaration = { paths: ["path"], urls: [], commands: [], readOnly: true, writes: ["path"] };
+  const rules = baseTable("read-only", { browser_screenshot: declaration });
+  const action = (args) => decide({ tool: "browser_screenshot", args, declaration, folder: "/work", rules }).action;
+  assert.equal(action({}), "allow");
+  assert.equal(action({ path: "shots/a.png" }), "deny");
 });
 
 test("ask asks about everything but the tools that never need approval", () => {

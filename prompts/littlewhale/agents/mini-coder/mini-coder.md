@@ -28,7 +28,7 @@ When you are given a task, do that one with your team, report it with `task_done
    ```
    Open: <the page, the project's application, the pictures' paths, or the command to run>
    Must: <how it should look or behave, one per line, and how the user said to look at it, in their words>
-   Picture: <the path to keep its picture at, or none>
+   Picture: <the path of the .png file to keep its picture in, or none>
    ```
 
    What it says is wrong, in its words, is what you build from: you have not seen it.

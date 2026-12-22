@@ -265,7 +265,7 @@ export function renderTools({ families, library }) {
         family.tools.map((tool) => {
           const path = library.files.get(tool.id);
           const replaced = path ? (library.merged.get(path) ?? []).map((entry) => `${ownerOf(entry.path)} ${code(entry.id)}`) : [];
-          return [path ? `[${code(tool.id)}](../../tools/${path})` : code(tool.id), path ? ownerOf(path) : "no library file", replaced.join(", "), needsText(tool), tool.readOnly ? "yes" : ""];
+          return [path ? `[${code(tool.id)}](../../tools/${path})` : code(tool.id), path ? ownerOf(path) : "no library file", replaced.join(", "), needsText(tool), !tool.readOnly ? "" : tool.writes?.length ? `without ${tool.writes.map(code).join(", ")}` : "yes"];
         }),
       ),
       "",

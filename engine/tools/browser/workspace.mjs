@@ -1,13 +1,15 @@
 // The environment's files as the agent's browser opens them: which file a navigate target names, whether it is
 // inside the environment and small enough, and its bytes and type when the browser asks for it. Paths are checked
-// by their real path, so a link out of the folder is refused.
+// by their real path, so a link out of the folder is refused. It also writes the file a screenshot is kept in.
 //
 // Ported from Unsloth Studio (AGPL-3.0, commit 2453070ae4802f4e14ecffd10e593c613a1f70f8):
 // studio/backend/core/inference/browser_agent.py (`_workspace_file_request`, `_read_inside`,
 // `_MAX_WORKSPACE_FILE_BYTES`), its texts naming the environment's folder where Studio names its sandbox's.
+import { randomUUID } from "node:crypto";
 import { closeSync, fstatSync, openSync, readSync, realpathSync, statSync } from "node:fs";
+import { lstat, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, extname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { BrowserArgumentError } from "./request.mjs";
 
 /** The largest file the browser opens from the environment (`_MAX_WORKSPACE_FILE_BYTES`). */
@@ -113,4 +115,24 @@ export function readWorkspaceFile(environment, relativePath) {
   } finally {
     if (handle !== undefined) closeSync(handle);
   }
+}
+
+/**
+ * Write a picture to a file, its folders made as needed, whole or not at all: it is written beside its place and moved
+ * there, which also replaces a link instead of following it. LittleWhale's own.
+ * @param {string} full  absolute, a place the caller may write
+ * @param {Uint8Array} bytes
+ * @returns {Promise<{ replaced: boolean }>}  whether something was there before
+ */
+export async function keepPicture(full, bytes) {
+  await mkdir(dirname(full), { recursive: true });
+  const replaced = await lstat(full).then(() => true, () => false);
+  const written = join(dirname(full), `.${randomUUID()}.png`);
+  try {
+    await writeFile(written, bytes);
+    await rename(written, full);
+  } finally {
+    await rm(written, { force: true });
+  }
+  return { replaced };
 }

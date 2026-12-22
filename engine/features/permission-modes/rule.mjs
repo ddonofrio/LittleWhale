@@ -25,16 +25,22 @@ const ALL = (action) => ({ permission: "*", pattern: "*", action, source: "mode"
 const TOOL = (tool, action) => ({ permission: permissionOf(tool), pattern: "*", action, source: "mode" });
 
 /**
+ * Refuses the calls of a tool that only reads unless it is given a file to write (definition/arguments.mjs, `writes`).
+ * A call's subject is the path it names, or `*`, one character, when it names none: the pattern asks for two or more.
+ */
+const WRITING = (tool) => ({ permission: permissionOf(tool), pattern: "??*", action: "deny", source: "mode" });
+
+/**
  * The base table of a mode, for an agent with these tools.
  * @param {string} mode
- * @param {Record<string, { readOnly?: boolean, commands?: string[] }>} tools  the declarations of the agent's tools, by id
+ * @param {Record<string, { readOnly?: boolean, commands?: string[], writes?: string[] }>} tools  the declarations of the agent's tools, by id
  * @returns {{ permission: string, pattern: string, action: string, source: string }[]}
  */
 export function baseTable(mode, tools) {
   const ids = Object.keys(tools);
   switch (mode) {
     case "read-only":
-      return [ALL("allow"), ...ids.filter((id) => !tools[id].readOnly).map((id) => TOOL(id, "deny"))];
+      return [ALL("allow"), ...ids.filter((id) => !tools[id].readOnly).map((id) => TOOL(id, "deny")), ...ids.filter((id) => tools[id].readOnly && tools[id].writes?.length).map(WRITING)];
     case "ask":
       return [ALL("ask"), ...NEVER_GATED.filter((id) => ids.includes(id)).map((id) => TOOL(id, "allow"))];
     case "auto":

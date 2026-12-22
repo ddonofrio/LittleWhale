@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { callAsDeclared, commandsOfCall, globRoot, mapArguments, patchPaths, pathsOfCall, problemsOfArguments, toolDeclarations, urlsOfCall, valuesAt } from "./arguments.mjs";
+import { callAsDeclared, commandsOfCall, declaredFor, globRoot, mapArguments, patchPaths, pathsOfCall, problemsOfArguments, toolDeclarations, urlsOfCall, valuesAt } from "./arguments.mjs";
 import { problemsOfFamily } from "./options.mjs";
 
 test("valuesAt reads a plain argument, a nested one, and every item of an array", () => {
@@ -51,6 +51,18 @@ test("a declaration with a malformed place, an unknown form, or a readOnly that 
   assert.deepEqual(problemsOfArguments({ id: "t", paths: ["file_path", { arg: "p", as: "glob" }], urls: ["url"], commands: ["command"], readOnly: true }, "tools[0]"), []);
   const problems = problemsOfArguments({ id: "t", paths: ["a b", { arg: "p", as: "regex" }], urls: "url", readOnly: "yes" }, "tools[0]");
   assert.deepEqual(problems.map((problem) => problem.path), ["tools[0].paths[0]", "tools[0].paths[1].as", "tools[0].urls", "tools[0].readOnly"]);
+});
+
+test("a tool that only reads unless it is given a file to write is judged as writing in the calls that give one", () => {
+  const families = [{ tools: [{ id: "shot", paths: ["path"], readOnly: true, writes: ["path"] }] }];
+  const declarations = { ...toolDeclarations(families), look: { as: { tool: "shot", arguments: { path: "{file}" } } } };
+  assert.deepEqual(declarations.shot, { paths: ["path"], urls: [], commands: [], readOnly: true, writes: ["path"] });
+  assert.equal(callAsDeclared(declarations, "shot", {}).declaration, declarations.shot);
+  assert.equal(callAsDeclared(declarations, "shot", { path: "" }).declaration.readOnly, true);
+  assert.equal(callAsDeclared(declarations, "shot", { path: "a.png" }).declaration.readOnly, false);
+  assert.equal(callAsDeclared(declarations, "look", { file: "a.png" }).declaration.readOnly, false, "through an alias too");
+  assert.equal(declaredFor(undefined, { path: "a" }), undefined);
+  assert.deepEqual(problemsOfArguments({ id: "shot", writes: "path" }, "tools[0]").map((problem) => problem.path), ["tools[0].writes"]);
 });
 
 test("problemsOfFamily reports a tool's malformed argument declarations", () => {
