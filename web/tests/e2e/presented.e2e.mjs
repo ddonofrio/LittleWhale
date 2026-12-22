@@ -12,6 +12,7 @@ import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { call, say, startScriptedModel, systemText } from "../../../engine/testing/scripted-model/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
 import { startWebServer } from "../../server.mjs";
+import { clickInFrame } from "./frame-click.mjs";
 
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
 const playwright = await importDshDependencyOf("experimental/browser-use-playwright-mcp", "@playwright/mcp", "playwright-core").catch(() => null);
@@ -122,8 +123,8 @@ async function journal(t) {
 test("a presented game runs at once in the journal, sandboxed, and goes on while messages arrive", { skip }, async (t) => {
   const { page, frame, game } = await journal(t);
   assert.equal(await frame.getAttribute("sandbox"), "allow-scripts");
-  await game.locator("#play").click();
-  await game.locator("#play").click();
+  await clickInFrame(game.locator("#play"));
+  await clickInFrame(game.locator("#play"));
   assert.equal(await game.locator("#count").textContent(), "2");
   assert.equal(await game.locator("#storage").textContent(), "no storage");
   assert.equal(await game.locator("#outside").textContent(), "kept apart");
@@ -132,7 +133,7 @@ test("a presented game runs at once in the journal, sandboxed, and goes on while
   await page.locator(".run-chat-thread").getByText("Glad you like it.").waitFor();
   assert.equal(await game.locator("#count").textContent(), "2", "the game did not start over");
   assert.ok(Math.abs((await frame.boundingBox()).y - box.y) < 2, "the game stayed under the user's hand");
-  await game.locator("#play").click();
+  await clickInFrame(game.locator("#play"));
   assert.equal(await game.locator("#count").textContent(), "3");
   assert.deepEqual(page.errors, []);
 });
@@ -150,7 +151,7 @@ test("shown as a chat, the newest message is last and in sight, and the game goe
   }, run.id);
   const chat = page.locator('[data-window-id="chat"]');
   const game = chat.frameLocator("iframe");
-  await game.locator("#play").click();
+  await clickInFrame(game.locator("#play"));
   assert.equal(await game.locator("#count").textContent(), "1");
   await chat.getByLabel("Message").fill("Thank you.");
   await chat.getByLabel("Message").press("Enter");

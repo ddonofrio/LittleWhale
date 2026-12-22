@@ -24,6 +24,8 @@ It serves on `http://127.0.0.1:5173`; set `HOST` or `PORT` to change that.
 
 A unit test is `tests/<name>.test.mjs`; an end-to-end test is `tests/e2e/<name>.e2e.mjs`. Those are the names the root `package.json`'s `test` and `test:e2e` scripts run.
 
+A browser test clicks inside a presented page, or any other sandboxed frame, with `clickInFrame` of [`frame-click.mjs`](tests/e2e/frame-click.mjs): Playwright's own click there is lost now and then.
+
 ### Mini Coder on a real model
 
 Whether a small model really makes a game with Mini Coder is told by a live test, the acceptance test of [issue 31](https://github.com/ddonofrio/littlewhale/issues/31). Run it after changing one of Mini Coder's prompts, agents, or tools, from the repository root:

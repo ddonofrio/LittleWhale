@@ -3,6 +3,8 @@
 // a key no game uses. A piece that falls by itself, or a background that moves all the time, changes the picture too,
 // so the arrows count only when they change clearly more of it. It drives a Playwright page and knows nothing of the game.
 
+import { clickInFrame } from "./frame-click.mjs";
+
 /** The side, in pixels, of the squares two pictures are compared by. */
 const SQUARE = 8;
 /** How long a wait is, with a key and without: enough for a game that reads the keys at each short tick. */
@@ -79,7 +81,7 @@ export async function playWithKeys(page, iframe) {
   const ways = [
     ["its start button", async () => {
       for (const item of await button.all()) {
-        if (await item.isVisible()) return item.click({ timeout: 5000 }).then(() => true, () => false);
+        if (await item.isVisible()) return clickInFrame(item, { timeout: 5000 }).then(() => true, () => false);
       }
       return false;
     }],

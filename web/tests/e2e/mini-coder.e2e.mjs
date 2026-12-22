@@ -12,6 +12,7 @@ import { call, say, startScriptedModel, toolNames, toolResults } from "../../../
 import { chromePrograms, firstPresent, programFile } from "../../../engine/tools/browser/chrome.mjs";
 import { MINI_CODER_WORKFLOW } from "../../public/mini-coder-setup.js";
 import { startWebServer } from "../../server.mjs";
+import { clickInFrame } from "./frame-click.mjs";
 
 const CHROME = firstPresent(chromePrograms(), (name) => programFile(name) !== null);
 const playwright = await importDshDependencyOf("experimental/browser-use-playwright-mcp", "@playwright/mcp", "playwright-core").catch(() => null);
@@ -136,7 +137,7 @@ test("with no provider, the chat opens at once and a provider and model are set 
   const builder = model.requestsFor("qwen-small").find((request) => toolNames(request).includes("write"));
   assert.doesNotMatch(JSON.stringify(builder.body.messages), /puzzle/, "it sees its brief, not the conversation");
   const game = win.frameLocator(".run-chat-thread iframe");
-  await game.locator("#play").click();
+  await clickInFrame(game.locator("#play"));
   assert.equal(await game.locator("#count").textContent(), "1");
   for (const name of ["blocks.html", "Download"]) await win.getByRole("link", { name }).waitFor();
   await win.getByRole("button", { name: "Open folder" }).waitFor();
