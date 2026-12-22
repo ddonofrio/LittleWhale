@@ -139,8 +139,8 @@ const ESCALATION_OFFER = /\[sandbox: escalation available — retry this exact (
 
 /** What stands in its place for such an agent, after `[sandbox: file access denied under … mode]`, by what was denied. */
 export const DENIED_FOR_GOOD = {
-  command: "[sandbox: the error above names what commands may not do here; it stays refused, so go on without it]",
-  operation: "[sandbox: this file may not be changed here; it stays refused, so go on without it]",
+  command: "[sandbox: the error above names what commands may not do here; it stays refused. Files can be written in the environment folder and in $TMPDIR: use those, or go on without it]",
+  operation: "[sandbox: this file may not be changed here; it stays refused. Write inside the environment folder, or go on without it]",
 };
 
 /**

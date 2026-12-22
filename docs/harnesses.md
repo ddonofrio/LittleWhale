@@ -216,20 +216,24 @@ In every mode, the environment feature decides first: writes outside the run's f
 
 | Feature | Controls |
 |---|---|
-| OS sandbox | The sandbox shell commands run under: what they may read and write, the `.git` folder, whether a command may ask for more |
+| OS sandbox | The sandbox shell commands run under: what they may read and write, the `.git` folder, which processes they see and stop, whether a command may ask for more |
 | Shell command policy | Commands a shell may never run; screening of inline Python |
-| Process environment | Environment variables and resource limits of processes tools start |
+| Process environment | Environment variables and resource limits of processes tools start, and where global installs go |
 | Network egress | Where shell commands and web tools may reach |
 | Secret redaction | Credentials in tool results reach the model as `[redacted]` |
 | Read before edit | A file must be read before it is changed, and read again if it changed since; a file no longer there is created again by a write |
 
 Under OS isolation, shell commands may write only inside the run's environment folder and in a short private folder for sockets that the sandbox makes for that environment in `/tmp` and names to them as `XDG_RUNTIME_DIR` (so they can run programs, such as a project's tests, that open a local socket); the rest of `/tmp` stays closed to them.
 
+**Shell tools of the run's own**, off in every preset and on in [Mini Coder](mini-coder.md), makes the commands that look at processes work under macOS's sandbox: `ps`, `top`, `pgrep`, `pkill`, `killall`, and `kill` show and stop what the run started, a server an earlier command left running included, and nothing else. It also closes what the sandbox otherwise leaves open: with it off, a command can stop any process of yours and open a file or an application on your screen. `mktemp` then makes its files in the run's temporary folder.
+
+**Blocked commands** says when the names in the **Blocked command list** are refused. Under **What the sandbox does not contain**, which only Mini Coder uses, a command runs when the sandbox already decides what it can do: `rm` in any form, recursive included, deletes only inside the run's folder, and asks nobody. The rest, such as `sudo`, are refused with what to do instead.
+
 **What commands may read** is either **Everything** you can read, or **Environment and system**: the run's folder, the system's folders, and your tools. Your tools are the programs on your `PATH`, wherever they are installed, with the installation each belongs to, so `node`, `npm`, or `uv` run even when they live in your home folder. They are open for reading only, and the rest of your home, your keys and LittleWhale's own folder included, stays closed. A tool that keeps files somewhere its program does not lead to, such as the toolchains in `~/.rustup` or `~/.pyenv`, needs that folder in **More folders commands may read**; everything in a folder you list can be read, so list none that holds keys or passwords. When **Environment variables** is the short list (below), such a tool also needs to be told where the folder is, in **Extra variables**: `RUSTUP_HOME=/Users/me/.rustup`.
 
 When the run's folder is a linked git worktree (a folder `git worktree add` made, whose git data lives in the main repository's `.git` folder), commits from it fail under OS isolation, since that folder is outside the run's. **Commits from a git worktree**, off in every preset and set per agent, lets such an agent's commands write what a commit needs there: the worktree's own index, new objects, and the one branch the worktree has checked out when the agent's first command runs. Hooks, the repository's configuration, the main checkout, the worktree's own HEAD, and every other branch stay closed, so the agent cannot switch the worktree to another branch, and `git checkout <other branch>`, `git rebase`, `git tag`, `git branch`, `git stash`, and `git gc` are refused. **.git read-only**, when on, wins; in a folder that is not a linked worktree the option changes nothing. It works on macOS only: under Linux's sandbox (bubblewrap) a commit could not move its branch, so nothing is granted there, and you are told so once per run. The agents of every [Kanban board](boards.md) team that works in a folder of its own (all but Viability, the Architect, and the Product manager) have it on, since that folder is a git worktree of the board's directory.
 
-When **Environment variables** is **A short list, with a home of its own**, a command's home folder (`HOME`) is `.littlewhale/home` inside the environment, beside its temporary folder `.littlewhale/tmp`, so the files programs keep in a home folder (npm's cache, macOS's `Library`, git's `.gitconfig`) stay out of your project; with **The engine's, scrubbed**, it is your own home folder.
+When **Environment variables** is **A short list, with a home of its own**, a command's home folder (`HOME`) is `.littlewhale/home` inside the environment, beside its temporary folder `.littlewhale/tmp`, so the files programs keep in a home folder (npm's cache, macOS's `Library`, git's `.gitconfig`) stay out of your project; with **The engine's, scrubbed**, it is your own home folder. **Global installs in that home** sends there what `npm install -g`, `pnpm add -g`, `pip install`, and `gem install` install, which the sandbox otherwise refuses, and commands find it by name.
 
 ### Files
 

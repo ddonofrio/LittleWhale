@@ -1,4 +1,5 @@
-// Which loopback ports the run's own sandboxed commands serve, looked up when somebody asks. Each launch under OS
+// Which processes the run's own sandboxed commands started, and which loopback ports they serve, looked up when
+// somebody asks. Each launch under OS
 // isolation first leaves its process number in a folder of the engine's that no sandboxed command can write
 // (`mark`, which launch.mjs puts before the sandbox's runner), so what descends from the run's commands is known by
 // the system's process table, not by anything a model or a page says. The rule is server-rule.mjs; this file keeps
@@ -78,7 +79,7 @@ const inside = (folder, path) => {
  * The servers of one node's sandboxed commands.
  * @param {{ environment: string, base?: string, reader?: typeof darwin }} input  environment: its real path; base: where
  *   the folder of marks is made
- * @returns {{ mark: () => string | null, ports: () => Promise<Set<number>>, close: () => void }}
+ * @returns {{ mark: () => string | null, ports: () => Promise<Set<number>>, family: () => Promise<{ processes: import("./server-rule.mjs").ProcessRow[], members: Set<number> }>, close: () => void }}
  */
 export function createServers({ environment, base = tmpdir(), reader = READERS[process.platform] }) {
   let folder;
@@ -94,15 +95,20 @@ export function createServers({ environment, base = tmpdir(), reader = READERS[p
   };
   const forget = (pid) => rmSync(join(folder, String(pid)), { force: true });
 
-  const look = async () => {
+  /** The computer's processes, and which of them the run's commands started. */
+  const family = async () => {
     const known = launches();
-    if (!known.length) return new Set();
+    if (!known.length) return { processes: [], members: new Set() };
     const processes = await reader.processes();
     // An empty table is a failed read, not a run without processes.
-    if (!processes.length) return new Set();
+    if (!processes.length) return { processes, members: new Set() };
     const live = liveLaunches(processes, known);
     for (const launch of known) if (!live.includes(launch)) forget(launch.pid);
-    const members = launchMembers(processes, live);
+    return { processes, members: launchMembers(processes, live) };
+  };
+
+  const look = async () => {
+    const { members } = await family();
     if (!members.size) return new Set();
     const { ours, every } = await reader.listeners(members);
     return ownedPorts(ours, every);
@@ -149,6 +155,8 @@ export function createServers({ environment, base = tmpdir(), reader = READERS[p
       });
       return queued;
     },
+    /** The computer's processes now, and the numbers of those the run's commands started; read at each question. */
+    family,
     /** Remove the folder of marks: from here on, no port is the run's. */
     close() {
       if (folder) rmSync(folder, { recursive: true, force: true });

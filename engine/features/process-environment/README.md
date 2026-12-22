@@ -9,6 +9,7 @@ What the processes an agent's tools start get: their environment variables and t
 | Option | Kind | Effect | `littlewhale` | `deepseek` | `kilo` | `unsloth` |
 |---|---|---|---|---|---|---|
 | `childEnvironment` | select, per agent | `scrubbed-parent`: the runtime's own variables less credentials; `allowlist`: PATH, the locale, USER, SHELL, a dumb terminal, Python's output settings, DeepSeek Harness's `DSH_*` facts, HOME = the environment's `.littlewhale/home` | allowlist | scrubbed-parent | scrubbed-parent | allowlist |
+| `ownInstalls` | toggle, per agent | Under `allowlist`, `npm install -g`, `pnpm add -g`, `pip install`, and `gem install` install into HOME's `.local`, and its programs, with those of `cargo install` and `go install`, come first on the PATH (`installVariables`) | off | off | off | off |
 | `extraEnv` | list, per agent | `NAME=value` entries every command gets; a credential-shaped one is left out | [] | [] | [] | [] |
 | `memoryLimitGb` | number 1–4096, or none | Address space (Linux only) | 8 | none | none | 8 |
 | `fileSizeLimitMb` | number 1–1048576, or none | Largest file written | 4096 | none | none | 4096 |
@@ -18,7 +19,7 @@ What the processes an agent's tools start get: their environment variables and t
 
 Under `allowlist`, HOME is the environment's `.littlewhale/home`, a folder of its own inside the engine's folder, made with mode 0700 before each launch that needs it: programs keep their own files in HOME (npm's `.npm` cache, macOS's `Library`, git's `.gitconfig`), and with HOME at the environment's root they would land in the project, where an agent reviewing its change, or a tool that publishes the working folder's changes, would take them for the project's; those tools leave the engine's folder out, and the folder keeps itself out of git ([`own-folder.mjs`](../../own-folder.mjs)). Under `scrubbed-parent` HOME stays the user's home. Under both choices TMPDIR is the environment's `.littlewhale/tmp`, `XDG_RUNTIME_DIR` is the environment's runtime folder (a short private folder in `/tmp` for sockets, which the [os-sandbox](../os-sandbox/README.md#how-it-works) launcher makes; a parent's own `XDG_RUNTIME_DIR` never passes), and every launch sets `umask 077`. A limit above the system's hard limit is lowered to it. A process stopped by the CPU or file-size limit gets a note in the result, such as `[the command was stopped: it used more than 1 seconds of CPU time, this agent's limit]`.
 
-Behaviors: `no-credentials`, `allowlist-home`, `dotenv-ignored`, `file-size-limit`, `cpu-limit`, `extra-env`, `node-variables`.
+Behaviors: `no-credentials`, `allowlist-home`, `dotenv-ignored`, `file-size-limit`, `cpu-limit`, `own-installs`, `extra-env`, `node-variables`.
 
 Besides these options, whoever opens a node may give every command of it variables, in the request's `environment.variables` ([api.md](../../docs/api.md)); an `extraEnv` entry of the same name replaces one. The Web interface gives a run in a git checkout its commits' author and committer so. `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, and `GIT_AUTHOR_DATE` are not taken for credentials, though their names hold `AUTH`.
 

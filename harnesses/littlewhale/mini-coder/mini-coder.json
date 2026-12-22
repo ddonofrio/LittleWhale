@@ -86,7 +86,7 @@
     },
     "nudges": {
       "actNudge": true,
-      "toolErrorNudge": true,
+      "toolErrorNudge": false,
       "noticePlacement": "tool-result"
     },
     "sampling": {
@@ -347,11 +347,12 @@
       "sandboxReadFolders": [],
       "gitReadOnly": false,
       "gitWorktreeCommits": false,
+      "ownShell": true,
       "outsideHardLinks": "notice",
       "escalation": "off"
     },
     "shell-command-policy": {
-      "commandBlocklist": "when-unisolated",
+      "commandBlocklist": "uncontained",
       "blockedCommands": [
         "rm",
         "dd",
@@ -386,12 +387,16 @@
         "rsync",
         "eval",
         "source",
-        "."
+        ".",
+        "open",
+        "osascript",
+        "launchctl"
       ],
-      "codeSafetyScreen": true
+      "codeSafetyScreen": false
     },
     "process-environment": {
       "childEnvironment": "allowlist",
+      "ownInstalls": true,
       "extraEnv": [],
       "memoryLimitGb": 8,
       "fileSizeLimitMb": 4096,

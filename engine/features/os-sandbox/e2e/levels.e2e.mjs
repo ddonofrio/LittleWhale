@@ -2,7 +2,8 @@
 // .git, escalation, the environment scan, and the launch record. A host without a backend is simulated with
 // LITTLEWHALE_SANDBOX_BACKEND=none, which the runtime inherits from this process.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync } from "node:fs";
 import { chmod, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -455,4 +456,101 @@ test("an environment too large to scan runs shell commands, is noted once, and t
   assert.equal(told.length, 1);
   assert.match(told[0], /^The environment was not fully scanned/);
   for (const record of records(h)) assert.ok(record.limitations.includes("workdir_scan_incomplete"));
+});
+
+/** The run's own shell programs, on. */
+const OWN_SHELL = { options: { "os-sandbox": { ownShell: true, sandboxReadScope: "environment-and-system" } } };
+
+test("with ownShell, ps and pgrep show a process an earlier command left running, kill stops it, and another process of the user stays", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:on", "os-sandbox#own-processes");
+  const other = spawn("/bin/sleep", ["311"], { stdio: "ignore" });
+  t.after(() => other.kill("SIGKILL"));
+  const h = await run(t, [
+    "nohup sleep 312 > /dev/null 2>&1 & echo $! > pid.txt",
+    "ps aux | grep 'sleep 31' | grep -v grep; pgrep -f 'sleep 31[12]'; cat pid.txt",
+    `kill ${other.pid}; echo "status=$?"; pkill -f 'sleep 311'; echo "status=$?"; python3 -c 'import os; os.kill(${other.pid}, 15)' 2>&1 | tail -1`,
+    'kill $(cat pid.txt); echo "status=$?"; sleep 0.5; kill -0 $(cat pid.txt); echo "status=$?"',
+    'sleep 30 & kill %1; wait; echo "job ended"; rm -rf made && mkdir made && ps -p $$ -o pid= | wc -l',
+  ], OWN_SHELL);
+  await h.send("Look at the processes.");
+  const [, seen, refused, stopped, ended] = resultsOf(h).map(({ text }) => text);
+  const pid = /^(\d+)$/m.exec(seen)[1];
+  assert.match(seen, /sleep 312/);
+  assert.doesNotMatch(seen, /sleep 311$/m);
+  assert.equal(seen.match(new RegExp(`^${pid}$`, "gm")).length, 2, "pgrep's answer is what the shell said it started");
+  assert.match(refused, new RegExp(`kill: ${other.pid} is not a process of this run; only those can be stopped here\\. If it holds a port you need, use another port\\.`));
+  assert.equal(refused.match(/status=1/g).length, 2);
+  assert.match(refused, /Operation not permitted/, "and no program can");
+  assert.equal(other.exitCode ?? other.signalCode, null);
+  assert.match(stopped, /status=0[\s\S]*status=1/);
+  assert.match(ended, /job ended\n\s*1$/m);
+});
+
+test("without ownShell, ps does not run", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:off");
+  const h = await run(t, ["ps aux"], { options: { "os-sandbox": { ownShell: false } } });
+  await h.send("Look.");
+  assert.match(resultsOf(h)[0].text, /ps: Operation not permitted/);
+});
+
+test("an agent's own ownShell replaces the harness's", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:per-agent");
+  const h = await run(t, ["ps -p $$ -o command="], { options: { "os-sandbox": { ownShell: false } }, agentOptions: { lead: { "os-sandbox": { ownShell: true } } } });
+  await h.send("Look.");
+  assert.match(resultsOf(h)[0].text, /ps -p/);
+});
+
+test("with ownShell, mktemp makes its files in the run's temporary folder, and one that names its place is left as it is", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:on", "os-sandbox#own-mktemp");
+  const h = await run(t, ['mktemp; mktemp -d; mktemp -t log; mktemp ./here.XXXX; python3 -c "import tempfile; print(tempfile.gettempdir())"'], OWN_SHELL);
+  await h.send("Make some.");
+  const tmp = `${await realpath(h.folder)}/.littlewhale/tmp`;
+  const [one, folder, log, here, python] = resultsOf(h)[0].text.trim().split("\n");
+  for (const path of [one, folder, log]) assert.ok(path.startsWith(`${tmp}/`), path);
+  assert.match(here, /^\.\/here\./);
+  assert.equal(python, tmp);
+});
+
+for (const [host, bind] of [["127.0.0.1", "127.0.0.1"], ["localhost", "127.0.0.1"], ["[::1]", "::1"]]) {
+  test(`a server an earlier command left running answers a later one at ${host}`, { skip }, async (t) => {
+    covers(t, "os-sandbox.ownShell:on");
+    const probe = createServer().listen(0, bind);
+    await once(probe, "listening");
+    const { port } = probe.address();
+    await new Promise((resolve) => probe.close(resolve));
+    const h = await run(t, [`nohup /usr/bin/python3 -m http.server ${port} --bind ${bind} > /dev/null 2>&1 & sleep 2`, `curl -s -o /dev/null -w '%{http_code}' 'http://${host}:${port}/'`], OWN_SHELL);
+    await h.send("Serve.");
+    assert.match(resultsOf(h)[1].text, /^200/);
+  });
+}
+
+/** An application without a window that leaves a file beside itself when it is opened. */
+async function dummyApp(folder) {
+  const contents = join(folder, "Dummy.app/Contents");
+  await mkdir(join(contents, "MacOS"), { recursive: true });
+  await writeFile(join(contents, "MacOS/Dummy"), `#!/bin/sh\ntouch "${folder}/opened"\n`);
+  await chmod(join(contents, "MacOS/Dummy"), 0o755);
+  await writeFile(join(contents, "Info.plist"), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Dummy</string><key>CFBundleIdentifier</key><string>invalid.littlewhale.dummy</string><key>LSBackgroundOnly</key><true/></dict></plist>');
+}
+
+test("with ownShell, the operating system refuses a command that opens something on the user's screen", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:on", "os-sandbox#own-screen");
+  const h = await run(t, ['open ./Dummy.app; echo "status=$?"; sleep 1; ls opened'], OWN_SHELL);
+  await dummyApp(await realpath(h.folder));
+  await h.send("Open it.");
+  assert.match(resultsOf(h)[0].text, /status=1/);
+  assert.equal(existsSync(join(h.folder, "opened")), false);
+});
+
+test("with ownShell, a socket a program keeps in TMPDIR stops no later command, and one in the project still does", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:on", "os-sandbox#host-channel");
+  const serve = (path) => `cd ${path} && (python3 -c "import socket, time; s = socket.socket(socket.AF_UNIX); s.bind('own.sock'); s.listen(1); time.sleep(20)" > /dev/null 2>&1 &) ; sleep 1; ls own.sock`;
+  const inTmp = await run(t, [serve("$TMPDIR"), "echo on"], OWN_SHELL);
+  await inTmp.send("Serve.");
+  assert.match(resultsOf(inTmp)[1].text, /^on$/m);
+  const h = await run(t, ["echo never"], OWN_SHELL);
+  const server = createServer().listen(join(h.folder, "s"));
+  t.after(() => server.close());
+  await h.send("Serve.");
+  assert.match(resultsOf(h)[0].text, /this command was not run: the environment folder contains a device or IPC node/);
 });

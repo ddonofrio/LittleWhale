@@ -56,6 +56,13 @@ for (const [what, changes, agent] of [
   });
 }
 
+test("an rm the sandbox decides asks only in a call that runs without it", () => {
+  const changes = { "shell-command-policy": { commandBlocklist: "uncontained", blockedCommands: ["rm"] } };
+  assert.equal(asks(changes).full, "unisolated");
+  assert.equal(asks(changes).off, "unisolated");
+  assert.equal(asks(changes).ask, "yes", "the mode's own asks stay");
+});
+
 test("an agent is told of the user, of the agent that launched it, of nobody, or that nothing asks", () => {
   const approver = (own = {}) => approverOf({ asks: "yes", isolated: true, answered: true, subagent: false, flow: {}, ...own });
   assert.equal(approver(), "user");

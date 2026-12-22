@@ -38,8 +38,11 @@ export function apply(ctx, config) {
     if (!judged.declaration?.commands?.length) return next();
     const entry = entryOf(preset);
     const commands = commandsOfCall(judged.declaration, judged.args);
-    const isolated = ctx.get("littlewhaleSandbox")?.isolated?.({ ...exec, name: judged.name, arguments: judged.args }) ?? false;
-    const decision = decideBlocklist({ commands, mode: entry.commandBlocklist, blocked: config.blockedCommands, isolated });
+    const sandbox = ctx.get("littlewhaleSandbox");
+    const call = { ...exec, name: judged.name, arguments: judged.args };
+    const isolated = sandbox?.isolated?.(call) ?? false;
+    const signalsConfined = sandbox?.signalsConfined?.(call) ?? false;
+    const decision = decideBlocklist({ commands, mode: entry.commandBlocklist, blocked: config.blockedCommands, isolated, signalsConfined });
     if (decision.kind === "deny") return { kind: "deny", reason: decision.reason };
     if (entry.codeSafetyScreen) {
       for (const code of commands.flatMap(inlinePython)) {

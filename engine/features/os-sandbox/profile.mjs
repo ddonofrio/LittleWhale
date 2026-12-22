@@ -65,6 +65,8 @@ export function sbplString(path) {
  * @property {boolean} gitReadOnly  the environment's `.git` folder is not writable
  * @property {import("./worktree.mjs").WorktreeGrant | null} [gitWorktree]  what a linked worktree's commit may write in
  *   the main repository's git folder; left out when `gitReadOnly` is on
+ * @property {boolean} [ownShell]  signals reach only what the launch started, and nothing opens on the user's screen; the
+ *   run's other processes are the engine's to stop (own-programs.mjs)
  * @property {{ mode: "allow" | "deny" | "proxy", port?: number }} network  `proxy`: only the loopback port of the egress proxy
  */
 
@@ -76,7 +78,7 @@ const NOTHING = { folders: [], files: [], links: [] };
  * @param {Confinement} confinement
  * @returns {string}
  */
-export function seatbeltProfile({ environment, writable = [], readScope, readable = NOTHING, gitReadOnly, gitWorktree = null, network }) {
+export function seatbeltProfile({ environment, writable = [], readScope, readable = NOTHING, gitReadOnly, gitWorktree = null, ownShell = false, network }) {
   const roots = [environment, ...writable];
   const worktree = gitReadOnly ? null : gitWorktree;
   const lines = ["(version 1)", "(allow default)", "(deny file-write*)"];
@@ -91,6 +93,10 @@ export function seatbeltProfile({ environment, writable = [], readScope, readabl
   if (readScope === "environment-and-system") {
     lines.push(`(deny file-read-data ${PRIVATE_ROOTS_DARWIN.map((root) => `(subpath ${sbplString(root)})`).join(" ")})`);
     lines.push(`(allow file-read-data ${[...roots, ...(worktree?.read ?? []), ...readable.folders, ...SYSTEM_EXCEPTIONS_DARWIN].map((root) => `(subpath ${sbplString(root)})`).join(" ")} ${[...readable.files.map((file) => `(literal ${sbplString(file)})`), XCRUN_CACHE].join(" ")})`);
+  }
+  if (ownShell) {
+    // `lsopen` is what `open` does; an Apple event is what drives another application.
+    lines.push("(deny signal)", "(allow signal (target self) (target children) (target same-sandbox))", "(deny lsopen)", "(deny appleevent-send)");
   }
   if (network.mode === "deny" || network.mode === "proxy") {
     // Filtered to IP: unix sockets (the DNS resolver's among them) stay reachable.

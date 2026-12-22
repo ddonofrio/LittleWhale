@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 91 features with 314 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 91 features with 316 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -740,6 +740,7 @@ The OS sandbox shell commands run under: what they may read and write, the .git 
 | More folders commands may read | `sandboxReadFolders` | list of text, at most 64 items |  | none | none | none | none |
 | .git read-only | `gitReadOnly` | toggle: on or off | yes | off | off | on | off |
 | Commits from a git worktree | `gitWorktreeCommits` | toggle: on or off | yes | off | off | off | off |
+| Shell tools of the run's own | `ownShell` | toggle: on or off | yes | off | off | off | off |
 | Files linked from outside | `outsideHardLinks` | select: `ignore` (Ignore), `notice` (Tell the user once), `refuse` (Refuse) | yes | `notice` | `ignore` | `ignore` | `refuse` |
 | Wider access | `escalation` | select: `off` (Never), `ask` (Ask) | yes | `off` | `ask` | `ask` | `ask` |
 
@@ -749,7 +750,7 @@ Commands a shell call may never run, and the screening of Python code a command 
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| Blocked commands | `commandBlocklist` | select: `off` (Off), `when-unisolated` (Without OS isolation), `always` (Always) | yes | `when-unisolated` | `off` | `off` | `when-unisolated` |
+| Blocked commands | `commandBlocklist` | select: `off` (Off), `uncontained` (What the sandbox does not contain), `when-unisolated` (Without OS isolation), `always` (Always) | yes | `when-unisolated` | `off` | `off` | `when-unisolated` |
 | Blocked command list | `blockedCommands` | list of text, at most 256 items |  | `rm`, `dd`, `chmod`, `chown`, `mkfs`, `mount`, `umount`, `fdisk`, `sudo`, `su`, `doas`, `pkexec`, `shutdown`, `reboot`, `halt`, `poweroff`, `kill`, `killall`, `pkill`, `passwd`, `curl`, `wget`, `nc`, `ncat`, `netcat`, `socat`, `ssh`, `slogin`, `scp`, `sftp`, `rsync`, `eval`, `source`, `.` | none | none | `rm`, `dd`, `chmod`, `chown`, `mkfs`, `mount`, `umount`, `fdisk`, `sudo`, `su`, `doas`, `pkexec`, `shutdown`, `reboot`, `halt`, `poweroff`, `kill`, `killall`, `pkill`, `passwd`, `curl`, `wget`, `nc`, `ncat`, `netcat`, `socat`, `ssh`, `slogin`, `scp`, `sftp`, `rsync`, `eval`, `source`, `.` |
 | Screen inline Python | `codeSafetyScreen` | toggle: on or off | yes | on | off | off | on |
 
@@ -760,6 +761,7 @@ The environment variables and resource limits of the processes an agent's tools 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
 | Environment variables | `childEnvironment` | select: `scrubbed-parent` (The engine's, scrubbed), `allowlist` (A short list, with a home of its own) | yes | `allowlist` | `scrubbed-parent` | `scrubbed-parent` | `allowlist` |
+| Global installs in that home | `ownInstalls` | toggle: on or off | yes | off | off | off | off |
 | Extra variables | `extraEnv` | list of text, at most 64 items | yes | none | none | none | none |
 | Memory limit (GiB) | `memoryLimitGb` | number: 1 to 4096, or no limit |  | 8 | no limit | no limit | 8 |
 | Largest file (MB) | `fileSizeLimitMb` | number: 1 to 1048576, or no limit |  | 4096 | no limit | no limit | 4096 |

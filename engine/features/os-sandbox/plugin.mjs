@@ -6,14 +6,15 @@
 // launch and the profile lets a confined one write: a short path for sockets, outside the scanned folder. Under the
 // `environment-and-system` read scope the profile also opens the tools the launch's PATH leads to and the folders the
 // user named (tool-folders.mjs; the tools are looked up at most once a minute). It also
-// provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`, `planOfPreset(preset)`), which the permission rules and the shell command
+// provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`, `planOfPreset(preset)`, `signalsConfined(exec)`), which the permission rules and the shell command
 // policy read, with `serverPorts()`, the ports the node's own sandboxed commands serve, which the browser reads. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
 // the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
 // outside are ignored, noted once to the user, or refuse it, as `outsideHardLinks` says; a tree too large to walk
 // is noted once and recorded), and asks before a git command changes a read-only `.git`. Under `gitWorktreeCommits`,
 // when the environment is a linked git worktree (worktree.mjs, worked out at the node's first launch), the profile
 // also lets commands write what a commit from it needs in the main repository's git folder (under bubblewrap it
-// grants nothing and tells the user once); after it
+// grants nothing and tells the user once). Under `ownShell`, on macOS, a launch signals only the run's processes, opens
+// nothing on the screen, and finds the run's own `ps`, `kill`, `mktemp`, and the like first on its PATH (own-programs.mjs); after it
 // (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. For an agent whose
 // escalation is off, DeepSeek Harness's offer to ask for wider access is taken out of every tool result, and of the
 // notice of a background job's end, before either is logged. State is per session.
@@ -27,11 +28,12 @@ import { makeOwnFolder } from "../../own-folder.mjs";
 import { launchArgv } from "./launch.mjs";
 import { bwrapArgs, closedToCommands, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
 import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE, TOOLS_REUSE_MS, withoutOffer } from "./rule.mjs";
+import { createOwnPrograms } from "./own-programs.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
 import { createServers } from "./servers.mjs";
 import { chosenFolders, commandTools, dataPlaces, mergeGrants } from "./tool-folders.mjs";
 import { linkedWorktree, WORKTREE_BWRAP_LIMITATION, WORKTREE_BWRAP_NOTICE, worktreeGrant } from "./worktree.mjs";
-import { createScanner, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
+import { createScanner, scanEnvironment, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-os-sandbox";
@@ -131,7 +133,7 @@ function decisionWithoutOffer(decision, result) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ environment: string, engineHome: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, sandboxReadFolders: string[], gitReadOnly: boolean, gitWorktreeCommits?: boolean, escalation: string }>,
+ * @param {{ environment: string, engineHome: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, sandboxReadFolders: string[], gitReadOnly: boolean, gitWorktreeCommits?: boolean, ownShell?: boolean, escalation: string }>,
  *   fallback: string, tools: Record<string, { commands: string[] }> }} config
  */
 export async function apply(ctx, config) {
@@ -150,6 +152,8 @@ export async function apply(ctx, config) {
   const sessions = new Map();
   const gitGrants = new Set();
   const scanner = createScanner({ root: environment });
+  // Programs keep their own sockets in TMPDIR; under `ownShell` one of them stops no other command.
+  const ownShellScanner = createScanner({ root: environment, scan: (root) => scanEnvironment(root, { skip: tmp }) });
   /** Notices already told to the user, by kind: each once per node. */
   const told = new Set();
   const tell = (kind, text) => {
@@ -167,7 +171,12 @@ export async function apply(ctx, config) {
   let worktree;
   /** The loopback ports the node's sandboxed commands serve (servers.mjs). */
   const servers = createServers({ environment });
-  ctx.on("dispose", () => servers.close());
+  /** The run's own `ps`, `kill`, and the like (own-programs.mjs), made at the first launch under `ownShell`; undefined until then. */
+  let programs;
+  ctx.on("dispose", () => {
+    programs?.close();
+    servers.close();
+  });
   const entryOf = (preset) => config.agents[preset] ?? config.agents[config.fallback];
   const remember = (agent, exec) => {
     if (!agent?.session) return undefined;
@@ -204,6 +213,18 @@ export async function apply(ctx, config) {
 
   const planOf = (preset) => launchPlan({ level: entryOf(preset).sandbox, backend });
 
+  /** The run's own programs, or null where they cannot be had: the system's then answer as the sandbox lets them. */
+  const ownPrograms = () => {
+    if (programs !== undefined) return programs;
+    try {
+      programs = createOwnPrograms({ environment, family: servers.family });
+    } catch (error) {
+      process.stderr.write(`littlewhale-os-sandbox: could not make the run's own programs: ${error?.message ?? error}\n`);
+      programs = null;
+    }
+    return programs;
+  };
+
   /** The tools each PATH leads to, with when they were looked up. */
   const toolsByPath = new Map();
   /** What a launch may read besides the environment and the system: the tools on its PATH and the agent's own list. */
@@ -234,6 +255,11 @@ export async function apply(ctx, config) {
     },
     /** The launch plan of the calls of an agent that may not be running yet, by its preset id. */
     planOfPreset: planOf,
+    /** Whether a call can signal the run's own processes alone: bubblewrap shows a launch no other. */
+    signalsConfined(exec) {
+      const preset = exec?.agent ? remember(exec.agent) : config.fallback;
+      return planOf(preset).isolated && (backend === "bubblewrap" || entryOf(preset).ownShell === true);
+    },
     /** The loopback ports the node's sandboxed commands listen on now, as a set. */
     serverPorts: () => servers.ports(),
     environment,
@@ -269,13 +295,19 @@ export async function apply(ctx, config) {
         if (entry.gitWorktreeCommits && !gitReadOnly && worktree === undefined) worktree = linkedWorktree(environment);
         const gitWorktree = entry.gitWorktreeCommits && !gitReadOnly && worktree ? worktreeGrant(worktree) : null;
         if (gitWorktree && backend !== "macos-seatbelt") tell("worktree-bwrap", WORKTREE_BWRAP_NOTICE);
+        const own = entry.ownShell && backend === "macos-seatbelt" ? ownPrograms() : null;
+        const path = shaped.env.set.PATH ?? process.env.PATH ?? "";
+        const readable = entry.sandboxReadScope === "environment-and-system" ? readableOf(entry, path) : null;
+        // Chrome keeps its socket where macOS says the user's temporary files go, unless this variable says another place.
+        if (own) Object.assign(shaped.env.set, { PATH: `${own.bin}:${path}`, BASH_ENV: own.start, ...(runtime ? { MAC_CHROMIUM_TMPDIR: runtime } : {}) });
         const confinement = {
           environment,
           writable: runtime ? [runtime] : [],
           readScope: entry.sandboxReadScope,
-          ...(entry.sandboxReadScope === "environment-and-system" ? { readable: readableOf(entry, shaped.env.set.PATH ?? process.env.PATH ?? "") } : {}),
+          ...(readable ? { readable: own ? { ...readable, folders: [...readable.folders, own.folder] } : readable } : {}),
           gitReadOnly,
           gitWorktree,
+          ownShell: entry.ownShell,
           network: network.mode === "deny" ? { mode: "deny" } : network.port ? { mode: "proxy", port: network.port } : { mode: "allow" },
         };
         runner = backend === "macos-seatbelt"
@@ -303,7 +335,7 @@ export async function apply(ctx, config) {
         return { kind: "deny", reason: ESCALATION_OFF };
       }
       if (plan.effective !== "off" && plan.effective !== "unavailable") {
-        const found = scanner.get().result;
+        const found = (entry.ownShell ? ownShellScanner : scanner).get().result;
         lastScan = found;
         if (found.channel) return { kind: "deny", reason: hostChannelText(found.channel) };
         if (!found.complete) tell("incomplete", incompleteScanNotice(SCAN_MAX_ENTRIES, SCAN_SECONDS));

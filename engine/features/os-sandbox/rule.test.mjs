@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { lstatSync, mkdtempSync, mkdirSync, linkSync, chmodSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -41,6 +43,14 @@ test("the Seatbelt profile grants writes to the environment only, and adds the r
   assert.match(strict, /\(allow network-outbound \(remote ip "localhost:4321"\)\)/);
   assert.match(seatbeltProfile({ environment: "/w", readScope: "all", gitReadOnly: false, network: { mode: "deny" } }), /\(deny network-outbound \(remote ip "\*:\*"\)\)\n$/);
   assert.match(seatbeltProfile({ environment: '/a"b', readScope: "all", gitReadOnly: false, network: { mode: "allow" } }), /"\/a\\"b"/);
+});
+
+test("with a shell of the run's own, a launch signals only what it started and opens nothing on the screen", () => {
+  const confinement = { environment: "/w", readScope: "all", gitReadOnly: false, network: { mode: "allow" } };
+  const lines = seatbeltProfile({ ...confinement, ownShell: true }).split("\n");
+  assert.ok(lines.indexOf("(deny signal)") >= 0 && lines.indexOf("(deny signal)") < lines.indexOf("(allow signal (target self) (target children) (target same-sandbox))"));
+  assert.ok(lines.includes("(deny lsopen)") && lines.includes("(deny appleevent-send)"));
+  assert.doesNotMatch(seatbeltProfile(confinement), /signal|lsopen/);
 });
 
 test("the bubblewrap arguments bind the environment and, under the narrow scope, only system folders", () => {
@@ -238,4 +248,20 @@ test("an agent that may not ask for wider access is told that what was refused s
   assert.equal(withoutOffer(`touch: /x: Operation not permitted\n${denied}\n${offer("command")}\n[exit code: 1]`), `touch: /x: Operation not permitted\n${denied}\n${DENIED_FOR_GOOD.command}\n[exit code: 1]`);
   assert.equal(withoutOffer(`Error: ${denied}\n${offer("operation")}`), `Error: ${denied}\n${DENIED_FOR_GOOD.operation}`);
   assert.equal(withoutOffer("done"), "done");
+});
+
+test("a scan told to skip the run's temporary folder finds no channel in it, and still finds one beside it", { skip: process.platform === "win32" && "sockets are files on POSIX" }, async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "lw-s-")));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(join(root, "tmp"));
+  const listen = async (path) => {
+    const server = createServer().listen(path);
+    await once(server, "listening");
+    t.after(() => server.close());
+  };
+  await listen(join(root, "tmp/a"));
+  assert.match(scanEnvironment(root).channel, /tmp\/a$/);
+  assert.equal(scanEnvironment(root, { skip: join(root, "tmp") }).channel, null);
+  await listen(join(root, "b"));
+  assert.match(scanEnvironment(root, { skip: join(root, "tmp") }).channel, /\/b$/);
 });

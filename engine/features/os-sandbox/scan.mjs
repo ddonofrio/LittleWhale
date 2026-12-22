@@ -38,10 +38,11 @@ export const SCAN_REUSE_MS = 60_000;
 /**
  * Walk a folder for host channels and files hard-linked from outside it.
  * @param {string} root  the environment's real path
- * @param {{ maxEntries?: number, seconds?: number, now?: () => number }} [budget]
+ * @param {{ maxEntries?: number, seconds?: number, now?: () => number, skip?: string | null }} [budget]  skip: a folder in it
+ *   that only the run's own commands write, whose sockets and pipes are therefore theirs; not walked
  * @returns {ScanResult}
  */
-export function scanEnvironment(root, { maxEntries = SCAN_MAX_ENTRIES, seconds = SCAN_SECONDS, now = () => performance.now() } = {}) {
+export function scanEnvironment(root, { maxEntries = SCAN_MAX_ENTRIES, seconds = SCAN_SECONDS, now = () => performance.now(), skip = null } = {}) {
   const started = now();
   const deadline = started + seconds * 1000;
   let entries = 0;
@@ -67,6 +68,7 @@ export function scanEnvironment(root, { maxEntries = SCAN_MAX_ENTRIES, seconds =
       entries += 1;
       if (entries > maxEntries || now() > deadline) return done({ complete: false });
       const path = join(folder, name);
+      if (path === skip) continue;
       let info;
       try {
         info = lstatSync(path);

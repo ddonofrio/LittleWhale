@@ -11,6 +11,7 @@ export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
 
 const MODE_TEXT = {
   off: ["Off", "No command is blocked."],
+  uncontained: ["What the sandbox does not contain", "Under OS isolation, every blocked command runs whose effect the sandbox already decides: rm in any form, chmod, curl, ssh, and the like, and kill where a command can stop the run's own processes alone. The rest, such as sudo, are refused with what to do instead. A call without OS isolation is refused as under the next choice."],
   "when-unisolated": ["Without OS isolation", "The blocked commands are refused when a call runs without OS isolation; under it, those the sandbox contains (curl, wget, kill, source, chmod) run, and the rest stay blocked, as Unsloth Studio does."],
   always: ["Always", "The blocked commands are refused under every sandbox level."],
 };
@@ -25,7 +26,7 @@ export default {
       kind: "select",
       perAgent: true,
       label: "Blocked commands",
-      help: "When the blocked commands are refused. One plain rm naming files asks the user instead; any other rm is refused.",
+      help: "When the blocked commands are refused. One plain rm naming files asks the user instead; any other rm is refused; under What the sandbox does not contain, rm runs in any form while the call is isolated, and deletes only inside the environment folder.",
       choices: BLOCKLIST_MODES.map((id) => ({ id, label: MODE_TEXT[id][0], help: MODE_TEXT[id][1] })),
       presets: { littlewhale: "when-unisolated", deepseek: "off", kilo: "off", unsloth: "when-unisolated" },
       from: { unsloth: "software-mode hard block and sandbox-contained commands" },
@@ -59,6 +60,7 @@ export default {
   behaviors: [
     { id: "blocked-unisolated", text: "Without OS isolation, curl https://x is refused with Blocked command(s) for safety: curl; under OS isolation it runs.", on: "scripted" },
     { id: "plain-rm", text: "A plain rm a.txt b.log asks and runs when approved; rm -rf x is refused with the plain-rm text.", on: "scripted" },
+    { id: "contained-rm", text: "Under uncontained with OS isolation, a chained and a recursive rm inside the folder run and ask nobody, the operating system refuses one outside it, and sudo is refused with what to do instead.", on: "scripted" },
     { id: "pipeline", text: "sudo anywhere in a pipeline refuses the call.", on: "scripted" },
     { id: "unsafe-python", text: "python3 -c code that calls os.system with a blocked command is refused with the unsafe-code text; code with a syntax error reaches the interpreter.", on: "scripted" },
     { id: "parts-to-rules", text: "With the feature mounted, the permission rules match each command of a line: with only echo * allowed, echo a && rm b asks.", on: "scripted" },

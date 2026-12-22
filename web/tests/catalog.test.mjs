@@ -128,6 +128,15 @@ const OWN_CHANGES = {
     "media-in-context.maxImagesInContext",
     "memory.memoryMode",
     "swarm-shared-state.memoryNotices",
+    // Its agents use a shell as a coder does: what the OS sandbox keeps inside the folder is not refused a second time
+    // by the command's text, ps and kill work for the run's own processes, and global installs land in its own home.
+    "os-sandbox.ownShell",
+    "process-environment.ownInstalls",
+    "shell-command-policy.commandBlocklist",
+    "shell-command-policy.blockedCommands",
+    "shell-command-policy.codeSafetyScreen",
+    // Each refusal says what to do instead.
+    "nudges.toolErrorNudge",
     // Nothing asks a person during the work: it runs unattended for hours, under the OS sandbox. What still needs
     // approval is decided by the agent that launched the one that asks.
     "approval-flow.approvalsDecidedBy",

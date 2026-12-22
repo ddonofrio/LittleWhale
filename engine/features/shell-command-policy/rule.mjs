@@ -28,8 +28,39 @@ export function containedCommands(platform = process.platform) {
   return platform === "darwin" ? contained.filter((name) => name !== "pkill" && name !== "killall") : contained;
 }
 
+/**
+ * Listed commands whose whole effect an OS sandbox decides: what they delete, write, or change is inside the folder or
+ * refused, and what they reach is what the harness lets commands reach. Under `uncontained` they run isolated.
+ */
+const DECIDED_BY_SANDBOX = ["rm", "dd", "chmod", "chown", "curl", "wget", "nc", "ncat", "netcat", "socat", "ssh", "slogin", "scp", "sftp", "rsync", "eval", "source", "."];
+
+/** Listed commands that stop processes: decided by the sandbox where a call can signal the run's own alone. */
+const STOP_PROCESSES = ["kill", "pkill", "killall"];
+
 /** The choices of `commandBlocklist`. */
-export const BLOCKLIST_MODES = ["off", "when-unisolated", "always"];
+export const BLOCKLIST_MODES = ["off", "uncontained", "when-unisolated", "always"];
+
+/**
+ * What the model is told of a command that stays refused under `uncontained`: why, and what to do instead. By the
+ * reason, with the commands it holds for.
+ */
+const STAYS_REFUSED = [
+  { names: ["sudo", "su", "doas", "pkexec", "passwd"], text: (name) => `${name} needs administrator rights, which commands do not have here. Run the command without it, and install into the project folder.` },
+  { names: ["open", "osascript"], text: (name) => `${name} would act on the user's own screen. Look at a page with your browser tool, if you have one, and at a file by reading it.` },
+  { names: ["shutdown", "reboot", "halt", "poweroff", "mount", "umount", "mkfs", "fdisk", "launchctl"], text: (name) => `${name} acts on the user's whole computer. Leave it out and run the rest.` },
+];
+
+/**
+ * Sent to the model when a call runs a command that stays refused under `uncontained`: one sentence for each reason.
+ * @param {string[]} names
+ * @returns {string}
+ */
+export function staysRefusedText(names) {
+  const known = STAYS_REFUSED.map(({ names: held, text }) => ({ text, found: names.filter((name) => held.includes(name)) })).filter(({ found }) => found.length);
+  const rest = names.filter((name) => !STAYS_REFUSED.some(({ names: held }) => held.includes(name)));
+  const lines = [...known.map(({ text, found }) => text(found.join(", "))), ...(rest.length ? [`${rest.join(", ")} may not be run in this harness. Leave it out and run the rest.`] : [])];
+  return `Nothing of this command was run: ${lines.join(" ")}`;
+}
 
 /**
  * Sent to the model when a call runs a blocked command (Unsloth Studio's text).
@@ -121,28 +152,31 @@ export function blockedNames(text, blocked) {
 }
 
 /**
- * The blocked commands in force for one call: none when the blocklist is off or the call runs isolated under
- * `when-unisolated`... except those an OS sandbox does not contain, which stay blocked as Unsloth Studio keeps them.
- * @param {{ mode: string, blocked: string[], isolated: boolean, platform?: string }} input
+ * The blocked commands in force for one call: none when the blocklist is off; all under `always`, and in a call that
+ * does not run isolated. In one that does, those an OS sandbox does not contain: under `when-unisolated` as Unsloth
+ * Studio counts them, under `uncontained` by what the sandbox decides.
+ * @param {{ mode: string, blocked: string[], isolated: boolean, signalsConfined?: boolean, platform?: string }} input  signalsConfined:
+ *   the call can signal the run's own processes alone
  * @returns {string[]}
  */
-export function blockedInForce({ mode, blocked, isolated, platform = process.platform }) {
+export function blockedInForce({ mode, blocked, isolated, signalsConfined = false, platform = process.platform }) {
   if (mode === "off") return [];
   if (mode === "always" || !isolated) return [...blocked];
-  const contained = new Set(containedCommands(platform));
+  const contained = new Set(mode === "uncontained" ? [...DECIDED_BY_SANDBOX, ...(signalsConfined ? STOP_PROCESSES : [])] : containedCommands(platform));
   return blocked.filter((name) => !contained.has(name));
 }
 
 /**
  * What to do with a shell call under the blocklist.
- * @param {{ commands: string[], mode: string, blocked: string[], isolated: boolean, platform?: string }} input  commands: the texts the call gives its shell
+ * @param {{ commands: string[], mode: string, blocked: string[], isolated: boolean, signalsConfined?: boolean, platform?: string }} input  commands: the texts the call gives its shell
  * @returns {{ kind: "allow" } | { kind: "deny", reason: string, names: string[] } | { kind: "ask", reason: string, files: string[] }}
  */
-export function decideBlocklist({ commands, mode, blocked, isolated, platform = process.platform }) {
-  const inForce = blockedInForce({ mode, blocked, isolated, platform });
+export function decideBlocklist({ commands, mode, blocked, isolated, signalsConfined = false, platform = process.platform }) {
+  const inForce = blockedInForce({ mode, blocked, isolated, signalsConfined, platform });
   if (!inForce.length) return { kind: "allow" };
   const names = [...new Set(commands.flatMap((text) => blockedNames(text, inForce)))].sort();
   if (!names.length) return { kind: "allow" };
+  if (mode === "uncontained" && isolated) return { kind: "deny", reason: staysRefusedText(names), names };
   if (names.length === 1 && names[0] === "rm") {
     const files = commands.length === 1 ? plainRmFiles(commands[0]) : null;
     if (files) return { kind: "ask", reason: plainRmAskText(files), files };

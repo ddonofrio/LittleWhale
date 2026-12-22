@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockedInForce, blockedNames, blockedText, containedCommands, decideBlocklist, PLAIN_RM_REFUSED, plainRmFiles, UNSLOTH_BLOCKED_COMMANDS } from "./rule.mjs";
+import { blockedInForce, blockedNames, blockedText, containedCommands, decideBlocklist, PLAIN_RM_REFUSED, plainRmFiles, staysRefusedText, UNSLOTH_BLOCKED_COMMANDS } from "./rule.mjs";
 import { inlinePython, screenCode, unsafeCodeText } from "./screen.mjs";
 
 const BLOCKED = UNSLOTH_BLOCKED_COMMANDS;
@@ -36,6 +36,22 @@ test("under OS isolation the contained commands pass under when-unisolated, and 
   assert.ok(!containedCommands("darwin").includes("pkill"));
   assert.ok(containedCommands("linux").includes("pkill"));
   assert.deepEqual(blockedInForce({ mode: "off", blocked: BLOCKED, isolated: false }), []);
+});
+
+test("under uncontained, what the sandbox decides runs isolated, rm in any form included, and nothing asks", () => {
+  const contained = (command, extra = {}) => decide(command, { mode: "uncontained", isolated: true, signalsConfined: true, blocked: [...BLOCKED, "open", "osascript"], ...extra });
+  for (const command of ["rm a.txt", "rm -rf build && mkdir build", "find . -name '*.log' | xargs rm", "rm *.tmp; ls", "chmod +x a", "source .env", "rsync -a a/ b/", "dd if=/dev/zero of=x count=1", "kill 4", "pkill -f vite"]) assert.deepEqual(contained(command), { kind: "allow" }, command);
+  assert.equal(contained("pkill -f vite", { signalsConfined: false }).kind, "deny", "it could stop a process that is not the run's");
+  assert.equal(contained("rm a.txt", { isolated: false }).kind, "ask", "nothing keeps it in the folder");
+  assert.equal(contained("rm -rf x", { isolated: false }).reason, PLAIN_RM_REFUSED);
+  assert.equal(contained("ls", { blocked: ["ls"] }).reason, "Nothing of this command was run: ls may not be run in this harness. Leave it out and run the rest.");
+});
+
+test("a command that stays refused under uncontained is told why and what to do instead", () => {
+  assert.equal(staysRefusedText(["sudo"]), "Nothing of this command was run: sudo needs administrator rights, which commands do not have here. Run the command without it, and install into the project folder.");
+  assert.equal(staysRefusedText(["open"]), "Nothing of this command was run: open would act on the user's own screen. Look at a page with your browser tool, if you have one, and at a file by reading it.");
+  assert.equal(staysRefusedText(["shutdown"]), "Nothing of this command was run: shutdown acts on the user's whole computer. Leave it out and run the rest.");
+  assert.match(staysRefusedText(["open", "sudo"]), /sudo needs[\s\S]*open would/);
 });
 
 test("an empty list blocks nothing", () => {

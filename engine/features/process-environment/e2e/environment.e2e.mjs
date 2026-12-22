@@ -206,3 +206,26 @@ test("a commit in a git checkout has the author and the committer of the variabl
   assert.equal(resultsOf(h)[0], "Ada Person <ada@example.com> | LittleWhale <agent@littlewhale.invalid>\nfoo=the agent's own\n");
   await assert.rejects(h.open({ environment: { folder: h.folder, variables: { "NOT A NAME": "x" } } }), /environment\.variables must be an object of environment variables/);
 });
+
+/** A package of the folder's own with one program, so that installing it needs no network. */
+const HELLO = { "hello/package.json": JSON.stringify({ name: "lw-hello", version: "1.0.0", bin: { "lw-hello": "hello.js" } }), "hello/hello.js": "#!/usr/bin/env node\nconsole.log('hello from the package');\n" };
+const GLOBAL_INSTALL = "npm install -g --install-links ./hello > npm.log 2>&1; echo \"npm=$?\"; lw-hello";
+
+test("with ownInstalls, npm install -g lands in the run's home under OS isolation and its program runs by name; without it, it is refused", { skip: process.platform !== "darwin" && "the OS sandbox is tested on macOS" }, async (t) => {
+  covers(t, "process-environment.ownInstalls:on", "process-environment.ownInstalls:off", "process-environment#own-installs");
+  const options = (ownInstalls) => ({ "os-sandbox": { sandbox: "os-required" }, "process-environment": { childEnvironment: "allowlist", ownInstalls } });
+  const on = await run(t, [GLOBAL_INSTALL], { files: HELLO, options: options(true) });
+  await on.send("Install it.");
+  assert.match(resultsOf(on)[0], /npm=0\nhello from the package/);
+  await stat(join(on.folder, ".littlewhale/home/.local/bin/lw-hello"));
+  const off = await run(t, [GLOBAL_INSTALL], { files: HELLO, options: options(false) });
+  await off.send("Install it.");
+  assert.match(resultsOf(off)[0], /npm=[1-9]/);
+});
+
+test("an agent's own ownInstalls replaces the harness's", { skip }, async (t) => {
+  covers(t, "process-environment.ownInstalls:per-agent");
+  const h = await run(t, ["echo $npm_config_prefix"], { options: { "os-sandbox": { sandbox: "off" }, "process-environment": { childEnvironment: "allowlist", ownInstalls: false } }, agentOptions: { lead: { "process-environment": { ownInstalls: true } } } });
+  await h.send("Show it.");
+  assert.match(resultsOf(h)[0], /\.littlewhale\/home\/\.local$/m);
+});

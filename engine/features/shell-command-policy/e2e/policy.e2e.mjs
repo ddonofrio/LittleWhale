@@ -3,6 +3,8 @@
 // permission rules one by one.
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { call, covers, harness, say, test, toolResults } from "../../../testing/index.mjs";
 
@@ -56,6 +58,27 @@ test("an approved plain rm runs, and rm -rf is refused with the plain-rm text", 
   assert.equal(existsSync(join(h.folder, "b.log")), false);
   assert.equal(resultsOf(h)[1], "Error: Blocked command(s) for safety: rm. Approval allows only one plain rm naming each file, e.g. rm notes.txt old.log. Recursive deletion (-r, -R, -rf, --recursive) is never allowed, nor are globs, pipes, xargs, chained commands or $ expansion.");
   assert.equal(existsSync(join(h.folder, "sub/c.txt")), true);
+});
+
+test("under uncontained, a chained and a recursive rm run without asking, the operating system keeps them in the folder, and sudo says what to do instead", { skip: isolatedSkip }, async (t) => {
+  covers(t, "shell-command-policy.commandBlocklist:uncontained", "shell-command-policy#contained-rm");
+  const away = await realpath(await mkdtemp(join(tmpdir(), "lw-away-")));
+  t.after(() => rm(away, { recursive: true, force: true }));
+  await writeFile(join(away, "keep.txt"), "keep");
+  const h = await run(t, ["rm -rf build && mkdir build && echo clean > build/new.txt; rm *.log", `rm -rf ${away}/keep.txt`, "sudo ls"], {
+    features: ["os-sandbox", ...FEATURES],
+    files: { "build/old.txt": "old", "a.log": "a", "b.log": "b" },
+    options: { "os-sandbox": { sandbox: "os-required" }, "shell-command-policy": { commandBlocklist: "uncontained" } },
+    client: { approvals: true },
+  });
+  await h.send("Clean up.");
+  assert.deepEqual(h.eventsOf("interaction"), [], "nobody was asked");
+  const files = await h.files();
+  assert.deepEqual([files["build/old.txt"], files["build/new.txt"], files["a.log"], files["b.log"]], [undefined, "clean\n", undefined, undefined]);
+  const [, outside, sudo] = resultsOf(h);
+  assert.match(outside, /keep\.txt: Operation not permitted/);
+  assert.equal(existsSync(join(away, "keep.txt")), true);
+  assert.equal(sudo, "Error: Nothing of this command was run: sudo needs administrator rights, which commands do not have here. Run the command without it, and install into the project folder.");
 });
 
 test("sudo anywhere in a pipeline refuses the call", { skip }, async (t) => {

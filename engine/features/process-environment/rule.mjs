@@ -87,6 +87,28 @@ export const RUNTIME_VARIABLE = "XDG_RUNTIME_DIR";
 export const FIXED_VARIABLES = { TERM: "dumb", NO_COLOR: "1", PAGER: "cat", GIT_PAGER: "cat", PYTHONIOENCODING: "utf-8", PYTHONUNBUFFERED: "1", MPLBACKEND: "Agg" };
 
 /**
+ * What sends "install it for everyone" (`npm install -g`, `pnpm add -g`, `pip install`, `gem install`) into a home folder, whose
+ * programs the PATH then finds first: by default these write beside the tool itself, which a sandbox refuses. pip is
+ * told that a Python kept by a package manager (Homebrew's) may take packages too, since they do not go into it.
+ * @param {string} home
+ * @param {string} path  the PATH without them
+ * @returns {Record<string, string>}
+ */
+export function installVariables(home, path) {
+  const own = `${home}/.local`;
+  const gems = `${own}/share/gem`;
+  const pnpm = `${own}/share/pnpm`;
+  return {
+    npm_config_prefix: own,
+    PYTHONUSERBASE: own,
+    PIP_BREAK_SYSTEM_PACKAGES: "1",
+    GEM_HOME: gems,
+    PNPM_HOME: pnpm,
+    PATH: [`${own}/bin`, `${gems}/bin`, `${pnpm}/bin`, pnpm, `${home}/.cargo/bin`, `${home}/go/bin`, path].filter(Boolean).join(":"),
+  };
+}
+
+/**
  * Whether a variable's name says it holds a credential.
  * @param {string} name
  * @returns {boolean}
@@ -148,17 +170,18 @@ export function parseExtra(entry) {
  * @param {Record<string, string>} [input.variables]  what the one who opened the node gives every command of it
  * @param {string[]} [input.extraEnv]  `NAME=value` entries; a credential-shaped one is left out
  * @param {Record<string, string>} [input.facts]  DeepSeek Harness's `DSH_*` facts for this call
+ * @param {boolean} [input.ownInstalls]  under the allowlist, global installs go to its home (`installVariables`)
  * @param {Record<string, string>} [input.network]  the proxy variables of the network-egress feature
  * @returns {LaunchEnvironment}
  */
-export function childEnvironment({ mode, parent, environment, tmp, runtime = null, variables = {}, extraEnv = [], facts = {}, network = {} }) {
+export function childEnvironment({ mode, parent, environment, tmp, runtime = null, variables = {}, extraEnv = [], facts = {}, ownInstalls = false, network = {} }) {
   const extras = Object.fromEntries(extraEnv.map(parseExtra).filter((entry) => entry && !isWithheld(entry.name, entry.value)).map(({ name, value }) => [name, value]));
   const own = runtime ? { [RUNTIME_VARIABLE]: runtime } : {};
   if (mode === "allowlist") {
     const passed = Object.fromEntries(PASSED_NAMES.filter((name) => typeof parent[name] === "string").map((name) => [name, parent[name]]));
     return {
       clear: true,
-      set: { ...passed, LANG: parent.LANG ?? "C.UTF-8", HOME: privateHomeOf(environment), TMPDIR: tmp, ...FIXED_VARIABLES, ...variables, ...facts, ...network, ...extras, ...own },
+      set: { ...passed, LANG: parent.LANG ?? "C.UTF-8", HOME: privateHomeOf(environment), TMPDIR: tmp, ...FIXED_VARIABLES, ...(ownInstalls ? installVariables(privateHomeOf(environment), passed.PATH) : {}), ...variables, ...facts, ...network, ...extras, ...own },
       unset: [],
     };
   }

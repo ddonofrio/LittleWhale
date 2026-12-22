@@ -93,3 +93,15 @@ test("compile gives each agent its choice and the run's limits, with a note when
   assert.equal(out.root[0].config.agents["lw-lead"].limits.cpuSeconds, 600);
   assert.deepEqual(feature.compile({ definition: { ...definition, options: { "os-sandbox": {} } }, options, optionsFor: () => options, paths: { environment: "/w" } }).notes, []);
 });
+
+test("with installs of its own, the allowlist sends global installs to its home and finds them first, and the scrubbed parent changes nothing", () => {
+  const parent = { PATH: "/usr/bin" };
+  const input = { parent, environment: "/w", tmp: "/t", ownInstalls: true };
+  const { set } = childEnvironment({ mode: "allowlist", ...input });
+  const local = "/w/.littlewhale/home/.local";
+  assert.deepEqual([set.npm_config_prefix, set.PYTHONUSERBASE, set.GEM_HOME, set.PNPM_HOME], [local, local, `${local}/share/gem`, `${local}/share/pnpm`]);
+  assert.ok(set.PATH.startsWith(`${local}/bin:`) && set.PATH.endsWith(":/usr/bin"), set.PATH);
+  assert.equal(childEnvironment({ mode: "allowlist", ...input, extraEnv: ["GEM_HOME=/g"] }).set.GEM_HOME, "/g", "an extra variable replaces one");
+  assert.equal(childEnvironment({ mode: "allowlist", ...input, ownInstalls: false }).set.PATH, "/usr/bin");
+  assert.deepEqual(childEnvironment({ mode: "scrubbed-parent", ...input }).set, { TMPDIR: "/t" });
+});

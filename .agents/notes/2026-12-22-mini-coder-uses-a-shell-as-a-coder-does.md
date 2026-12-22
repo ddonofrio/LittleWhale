@@ -1,0 +1,13 @@
+# Mini Coder uses a shell as a coder does
+
+In its three trials on a real project, Mini Coder's model typed what its family learned at ordinary shells, and the harness refused some of it: `ps` (Seatbelt starts no setuid program) and an `rm` inside a longer command (the blocked list), which lost the whole command. The maintainer wanted it to have the commands it knows. What the operating system's confinement already makes safe is no longer refused a second time by the command's text, and what stays refused says what to do instead. All of it is by options, which only [Mini Coder](../../harnesses/littlewhale/mini-coder/mini-coder.json) turns on.
+
+- **`ownShell`** ([os-sandbox](../../engine/features/os-sandbox/README.md#the-runs-own-shell-programs)). `ps`, `top`, `pgrep`, `pkill`, `killall`, and `kill` see and stop the run's own processes, a server an earlier command left running included. The programs the model reaches by those names run in the sandbox and ask the engine, which knows the run's launches. It also closed a hole: a sandboxed command could signal any process of the user's, and open files and applications on the screen. `mktemp`, which macOS sends to the user's temporary folder whatever TMPDIR says, and Chrome's socket now have a place in the run, and a socket in TMPDIR no longer refuses every later command.
+- **`commandBlocklist: uncontained`** ([shell-command-policy](../../engine/features/shell-command-policy/README.md)). Under OS isolation `rm` runs in any form, recursive included, with the other listed commands whose effect the sandbox decides. `sudo`, `open`, `shutdown`, and their like are refused with one line that says why and what to do. Nothing of Mini Coder asks its parent for approval over a deletion any more ([before](2026-12-22-agents-decide-approvals.md)).
+- **`ownInstalls`** ([process-environment](../../engine/features/process-environment/README.md)). Global installs of npm, pnpm, pip, and gem land in the run's home folder.
+- In Mini Coder, the screening of inline Python and `toolErrorNudge` are off: the first refused what the sandbox contains, and the second added "try a different approach" to errors that say what to do, final ones included.
+- The line under a command the sandbox refused now names where files can be written, for every harness.
+
+Tried and not taken: running `/bin/ps` outside the sandbox (`with no-sandbox`), which works but shows every process of the computer, and a copy of it signed again. The machine's `/tmp` stays refused; a private one waits for a container.
+
+The commands were tried one by one under the sandbox on macOS. The tests were written and not run.

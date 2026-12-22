@@ -39,6 +39,15 @@ export default {
       from: { deepseek: "scrubbedParentEnv", kilo: "process env scrub", unsloth: "_build_safe_env" },
     },
     {
+      id: "ownInstalls",
+      kind: "toggle",
+      perAgent: true,
+      label: "Global installs in that home",
+      help: "npm install -g, pip install, and gem install put what they install in the home folder of the run, and commands find it there. Off: they write beside the tool itself, which the OS sandbox refuses.",
+      presets: { littlewhale: false, deepseek: false, kilo: false, unsloth: false },
+      when: { option: "childEnvironment", is: ["allowlist"] },
+    },
+    {
       id: "extraEnv",
       kind: "list",
       perAgent: true,
@@ -68,6 +77,7 @@ export default {
     { id: "dotenv-ignored", text: "A .env file in the environment that sets HTTPS_PROXY changes neither the engine's proxy nor a command's.", on: "scripted" },
     { id: "file-size-limit", text: "With fileSizeLimitMb 1, writing 2 MB to a file fails with File size limit exceeded.", on: "scripted" },
     { id: "cpu-limit", text: "With cpuSeconds 1, a busy loop is stopped with SIGXCPU and the result says so.", on: "scripted" },
+    { id: "own-installs", text: "With ownInstalls, npm install -g of a package succeeds under OS isolation, puts it in .littlewhale/home, and its program runs by name.", on: "scripted" },
     { id: "extra-env", text: "An extraEnv entry FOO=bar is visible to commands.", on: "scripted" },
     { id: "node-variables", text: "The variables a node is opened with reach its commands, so a commit in a git checkout has the author and the committer they name, and an extraEnv entry of the same name replaces one.", on: "scripted" },
   ],
@@ -80,7 +90,7 @@ export default {
     const limits = Object.fromEntries(LIMITS.map(({ id }) => [id, options[id]]));
     const agents = Object.fromEntries(definition.agents.map((agent) => {
       const own = optionsFor(agent);
-      return [presetIdOf(agent.id), { childEnvironment: own.childEnvironment, extraEnv: [...own.extraEnv], limits }];
+      return [presetIdOf(agent.id), { childEnvironment: own.childEnvironment, extraEnv: [...own.extraEnv], ownInstalls: own.ownInstalls, limits }];
     }));
     return {
       root: [{ id: "littlewhale-process-environment", name: PLUGIN, config: { environment: paths.environment, variables, agents, fallback: presetIdOf(definition.agents[0].id), tools: declaredTools(definition, families) } }],

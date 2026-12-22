@@ -33,7 +33,7 @@ export function tableAsks(rules, permission) {
  * A feature the harness does not have has no options here, and asks nothing.
  * @param {(featureId: string) => Record<string, any> | null} own  the agent's options of a feature
  * @param {{ tools: Record<string, { paths?: unknown[], commands?: string[], readOnly?: boolean }>, servers: string[], browser: { rules: object[], history: string } }} agent
- * @returns {boolean}
+ * @returns {"no" | "unisolated" | "yes"}
  */
 function featuresAsk(own, { tools, servers, browser }) {
   const declarations = Object.values(tools);
@@ -45,12 +45,12 @@ function featuresAsk(own, { tools, servers, browser }) {
   const repeats = own("repeated-calls");
   const hooks = own("lifecycle-hooks");
   const everySite = browser.rules.some((rule) => rule.site === "*");
-  return [
+  const asks = [
     paths && own("permission-rules")?.sensitivePaths?.length > 0,
     paths && own("environment")?.outside === "ask",
     (shell || changes) && own("os-sandbox")?.escalation === "ask",
     // A plain `rm` is the one blocked command that asks instead of being refused.
-    shell && blocklist && blocklist.commandBlocklist !== "off" && blocklist.blockedCommands.includes("rm"),
+    shell && blocklist && ["when-unisolated", "always"].includes(blocklist.commandBlocklist) && blocklist.blockedCommands.includes("rm"),
     servers.length > 0 && (own("mcp")?.mcpApproval ?? "never") !== "never",
     own("browser-agent-policy") && names.some((name) => name.startsWith("browser_")) && (!everySite || browser.rules.some((rule) => Object.values(rule).includes("ask"))),
     own("browser-agent-policy") && names.includes("browser_history") && browser.history === "ask",
@@ -58,6 +58,9 @@ function featuresAsk(own, { tools, servers, browser }) {
     names.length > 0 && repeats && repeats.repeatDetection !== "off" && repeats.repeatAction === "ask",
     hooks && (hooks.hooks.length > 0 || hooks.hookFiles.length > 0),
   ].some(Boolean);
+  if (asks) return "yes";
+  // Where the sandbox keeps a deletion inside the folder, only a call it does not confine asks about it.
+  return shell && blocklist?.commandBlocklist === "uncontained" && blocklist.blockedCommands.includes("rm") ? "unisolated" : "no";
 }
 
 /**
@@ -69,12 +72,12 @@ export function asksByMode({ definition, agent, declarations }) {
   const own = (featureId) => (definition.options?.[featureId] ? { ...definition.options[featureId], ...definition.agentOptions?.[agent.id]?.[featureId] } : null);
   const tools = Object.fromEntries([...agent.tools.map((id) => [id, {}]), ...Object.entries(declarations)]);
   const servers = agent.mcpServers ?? [];
-  if (featuresAsk(own, { tools, servers, browser: browserOptions(definition, agent, definition.options) })) return Object.fromEntries(MODES.map((mode) => [mode, "yes"]));
+  const always = featuresAsk(own, { tools, servers, browser: browserOptions(definition, agent, definition.options) });
   const rules = own("permission-rules")?.permissionRules;
-  if (!rules) return Object.fromEntries(MODES.map((mode) => [mode, "no"]));
+  if (always === "yes" || !rules) return Object.fromEntries(MODES.map((mode) => [mode, always]));
   // A server's tools have names of their own, which start with the server's.
   const permissions = [...Object.keys(tools).map(permissionOf), ...servers.map((server) => `${server}_tool`)];
-  return Object.fromEntries(MODES.map((mode) => [mode, most(permissions.map((permission) => tableAsks([...baseTable(mode, declarations), ...rules], permission)))]));
+  return Object.fromEntries(MODES.map((mode) => [mode, most([always, ...permissions.map((permission) => tableAsks([...baseTable(mode, declarations), ...rules], permission))])]));
 }
 
 /**

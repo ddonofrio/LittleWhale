@@ -106,9 +106,9 @@ test("what Mini Builder is told about where it runs is true of Mini Coder's harn
   await h.send("Write a note.");
   const [first, second] = ownRequests(h, BUILDER);
   assert.match(everything(ownRequests(h, LEAD)[0]), /The commands of the agents you launch run in a sandbox: they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\./, "and the lead, which writes the briefs, is told the same");
-  assert.match(everything(first), /they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\.\\n\\nSome actions need approval before they run; the agent that launched you allows or refuses them\./, "its commands reach this computer and the internet, so nothing is said of the network");
+  assert.match(everything(first), /they write only inside the environment folder, and their temporary files go in \$TMPDIR, not \/tmp\.\\n\\nYour actions wait for nobody's approval: each one runs, or is refused with the reason\./, "its commands reach this computer and the internet, so nothing is said of the network");
   assert.doesNotMatch(systemText(first), /\bglob\b/, "a tool it does not have");
-  assert.match(toolResults(second).at(-1).text, /it stays refused, so go on without it\]/);
+  assert.match(toolResults(second).at(-1).text, /it stays refused\. Files can be written in the environment folder and in \$TMPDIR: use those, or go on without it\]$/m);
   assert.doesNotMatch(everything(second), /escalation available/);
 });
 
@@ -323,22 +323,35 @@ test("Mini Coder tries a project that needs its own server: a checker starts it,
   assert.deepEqual(h.eventsOf("interaction"), []);
 });
 
-test("a deletion a collaborator needs is decided by Mini Coder from the brief it gave, and nobody is asked", { skip: hostBackend() ? false : "it needs an OS sandbox: without one Mini Coder's agents run no command" }, async (t) => {
-  const rm = (command) => call("bash", { description: "Delete the old log", command });
+test("Mini Coder's agents use a shell as a coder does: rm in any form, ps, kill, a server left running, and what stays refused says what to do instead", { skip: hostBackend() === "macos-seatbelt" ? false : "it needs Seatbelt" }, async (t) => {
+  const port = await closedPort();
+  const run = (command) => call("bash", { description: "Run it", command });
   const h = await open(t, {
-    [LEAD]: [launch("mini-builder", "Goal: remove the old log, old.log."), call("allow_call", { why: "It is the log I named." }), call("refuse_call", { why: "Leave the notes; answer." }), say("The log is gone.")],
-    [BUILDER]: [rm("rm old.log"), rm("rm notes.txt"), say("Changed: old.log, deleted")],
-  }, {}, { files: { "old.log": "x", "notes.txt": "keep" } });
-  const answer = await h.send("Remove the old log.");
-  assert.equal(answer.text, "The log is gone.");
+    [LEAD]: [launch("mini-builder", "Goal: a clean build."), launch("mini-checker", "Stop the server."), say("Clean.")],
+    [BUILDER]: [
+      run("rm -rf dist && mkdir dist && echo new > dist/a.txt; rm *.log; ls"),
+      run(`nohup /usr/bin/python3 -m http.server ${port} --bind localhost > $TMPDIR/server.log 2>&1 & sleep 2; curl -s -o /dev/null -w 'here %{http_code}' http://localhost:${port}/`),
+      run("cat > try.py <<'EOF'\nimport os\nos.system('rm -f notes.tmp && echo from python')\nEOF\npython3 try.py; python3 -c \"import os; os.system('ls ' + 'dist')\""),
+      run("sudo ls"),
+      run("open index.html"),
+      say("Changed: dist"),
+    ],
+    [CHECKER]: [run(`ps aux | grep http.server | grep -v grep; pkill -f "http.server ${port}"; sleep 1; pgrep -f "http.server ${port}" || echo gone`), say("Result: PASS")],
+  }, {}, { files: { "dist/old.txt": "old", "one.log": "1", "two.log": "2", "notes.tmp": "x" } });
+  const answer = await h.send("Clean the build.");
+  assert.equal(answer.text, "Clean.");
   const files = await h.files();
-  assert.deepEqual([files["old.log"], files["notes.txt"]], [undefined, "keep"]);
+  assert.deepEqual([files["dist/old.txt"], files["dist/a.txt"], files["one.log"], files["notes.tmp"]], [undefined, "new\n", undefined, undefined]);
+  const [, served, python, sudo, opened] = toolResults(ownRequests(h, BUILDER).at(-1)).map(({ text }) => text);
+  assert.match(served, /here 200/);
+  assert.match(python, /from python\na\.txt/);
+  assert.match(sudo, /^Error: Nothing of this command was run: sudo needs administrator rights, which commands do not have here\. Run the command without it, and install into the project folder\.$/);
+  assert.match(opened, /open would act on the user's own screen\. Look at a page with your browser tool, if you have one, and at a file by reading it\.$/);
+  const [looked] = toolResults(ownRequests(h, CHECKER).at(-1)).map(({ text }) => text);
+  assert.match(looked, new RegExp(`-m http\\.server ${port}`), "another agent of the run sees the server");
+  assert.match(looked, /^gone$/m, "and stops it");
   assert.deepEqual(h.eventsOf("interaction"), [], "nobody was asked");
-  const question = everything(h.requests(LEAD).find((request) => toolNames(request).includes("allow_call")));
-  assert.match(question, /Goal: remove the old log, old\.log\.[\s\S]*command: rm old\.log[\s\S]*bash wants to delete old\.log\./);
-  assert.match(toolResults(ownRequests(h, BUILDER)[2]).at(-1).text, /the agent that launched you refused it\. It says: Leave the notes; answer\.$/);
-  const told = h.eventsOf("notice").filter((event) => event.feature === "approval-flow").map((event) => event.text);
-  assert.deepEqual(told.map((text) => /^\S+ (allowed|refused) a call of mini-builder-1 that needs approval: bash /.exec(text)?.[1]), ["allowed", "refused"], "and the journal says what was decided");
+  assert.equal(h.requests(LEAD).some((request) => toolNames(request).includes("allow_call")), false, "and no agent either");
 });
 
 test("a builder deals with a command that hangs before it answers, and one it sends to the background outlives it, for a checker to read and stop", { skip: process.platform === "win32" }, async (t) => {

@@ -80,6 +80,15 @@ export default {
       when: { option: "sandbox", is: ["os-preferred", "os-required"] },
     },
     {
+      id: "ownShell",
+      kind: "toggle",
+      perAgent: true,
+      label: "Shell tools of the run's own",
+      help: "Under OS isolation on macOS, ps, top, pgrep, pkill, killall, and kill work, and show and stop the run's own processes; no command can stop another process, or open a file, a page, or an application on your screen; and mktemp makes its files in the run's temporary folder. Off: ps and top do not run, mktemp without a path fails, and a command can stop any process of yours.",
+      presets: { littlewhale: false, deepseek: false, kilo: false, unsloth: false },
+      when: { option: "sandbox", is: ["os-preferred", "os-required"] },
+    },
+    {
       id: "outsideHardLinks",
       kind: "select",
       perAgent: true,
@@ -117,6 +126,9 @@ export default {
     { id: "runtime-folder", text: "Under os-required, XDG_RUNTIME_DIR names a short private folder outside the environment in which a command can create and connect to a Unix socket, while /tmp itself stays unwritable.", on: "scripted" },
     { id: "git-read-only", text: "With gitReadOnly, git commit fails with a permission error; with escalation ask, a git commit asks first and runs when approved.", on: "scripted" },
     { id: "worktree-commits", text: "With gitWorktreeCommits, a command in a linked worktree can add and commit to the branch it has checked out with no error line, while hooks, the configuration, other branches, packed-refs, the main checkout, other worktrees, and the worktree's own HEAD and metadata stay unwritable, so a node cannot hand the next one another branch; off, or in a folder that is not a linked worktree, nothing more is writable.", on: "scripted" },
+    { id: "own-processes", text: "With ownShell, on macOS, ps, pgrep, pkill, and kill see and stop the run's processes, one an earlier command left running included, and no other; without it, ps does not run.", on: "scripted" },
+    { id: "own-screen", text: "With ownShell, a command that opens a file with the system's open is refused by the operating system.", on: "scripted" },
+    { id: "own-mktemp", text: "With ownShell, mktemp makes its file in the run's TMPDIR.", on: "scripted" },
     { id: "escalation-off", text: "With escalation off, the bash tool's schema has no sandbox_permissions or justification, and a call that uses them is refused.", on: "scripted" },
     { id: "refusal-stays", text: "What the sandbox refuses a command is told, with escalation off, as staying refused, in the command's result, in a background job's, and in the notice of the job's end; with escalation ask, the result offers to ask the user.", on: "scripted" },
     { id: "host-channel", text: "An environment holding a Unix socket refuses shell calls with a sentence naming it.", on: "scripted" },
@@ -132,7 +144,7 @@ export default {
     const agents = Object.fromEntries(
       definition.agents.map((agent) => {
         const own = optionsFor(agent);
-        return [presetIdOf(agent.id), { sandbox: own.sandbox, sandboxReadScope: own.sandboxReadScope, sandboxReadFolders: own.sandboxReadFolders, gitReadOnly: own.gitReadOnly, gitWorktreeCommits: own.gitWorktreeCommits, outsideHardLinks: own.outsideHardLinks, escalation: own.escalation }];
+        return [presetIdOf(agent.id), { sandbox: own.sandbox, sandboxReadScope: own.sandboxReadScope, sandboxReadFolders: own.sandboxReadFolders, gitReadOnly: own.gitReadOnly, gitWorktreeCommits: own.gitWorktreeCommits, ownShell: own.ownShell, outsideHardLinks: own.outsideHardLinks, escalation: own.escalation }];
       }),
     );
     return {

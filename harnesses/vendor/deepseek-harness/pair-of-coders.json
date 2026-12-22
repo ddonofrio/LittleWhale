@@ -338,6 +338,7 @@
       "sandboxReadFolders": [],
       "gitReadOnly": false,
       "gitWorktreeCommits": false,
+      "ownShell": false,
       "outsideHardLinks": "ignore",
       "escalation": "ask"
     },
@@ -348,6 +349,7 @@
     },
     "process-environment": {
       "childEnvironment": "scrubbed-parent",
+      "ownInstalls": false,
       "extraEnv": [],
       "memoryLimitGb": null,
       "fileSizeLimitMb": null,
