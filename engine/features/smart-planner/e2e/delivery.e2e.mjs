@@ -31,6 +31,27 @@ test("with no refusal by rule, the planner judges the first early answer", async
   assert.deepEqual(records(h, "held").map((record) => record.by), ["planner"]);
 });
 
+test("a question asked instead of working is sent back, and reaches the user with the final answer", async (t) => {
+  covers(t, "smart-planner#question-sent-back");
+  const h = await supervise(t, {
+    lead: [say("Which colour do you want?"), work(), call("leave_pending", { item: "Is blue right? I chose it.", blocks_task: false }), say("One is made. Shall I go on with two?"), done("made"), done("made"), say("Both are made, in blue.")],
+    planner: [back("Choose the colour yourself, and start."), plan(["One", "Two"]), back("Yes: two is yours to make."), letThrough()],
+    options: { answersRefusedByRule: 0 },
+  });
+  assert.equal((await h.send("Make two things.")).text, "Both are made, in blue.\n\nWaiting for you:\n- Is blue right? I chose it.");
+  const [first] = plannerRequests(h);
+  assert.match(reviewIn(first), /The agent wrote an answer without calling any tool, before it did any work\.$/);
+  assert.match(lastText(ownRequests(h)[1]), /^Your planner read your answer\. The work is not finished: Choose the colour yourself, and start\.$/);
+});
+
+test("a greeting that asks something is let through and leaves no trace of work, with its planner away too", async (t) => {
+  for (const planner of [[letThrough()], [fail(400, { message: "away" })]]) {
+    const h = await supervise(t, { options: { plannerRetries: 0 }, lead: [say("Hello! What shall we make?")], planner });
+    assert.equal((await h.send("Hi.")).text, "Hello! What shall we make?");
+    assert.equal(records(h, "delivery").length, 0);
+  }
+});
+
 test("a planner that lets an answer through with open tasks settles them first", async (t) => {
   covers(t, "smart-planner#open-tasks-settled");
   const h = await supervise(t, {

@@ -37,8 +37,9 @@ The last message of its chat is its answer to {{parent}}. Compare it with what i
 - Work it can still do is left: call send_back and say what is missing and where to go on. Add work the plan lacks with add_tasks first.
 - A task is finished in the chat but still open in the plan: call mark_task.
 - A task cannot go on without {{parent}}: mark it left, with what is needed. It does not hold up the other tasks.
+- It asks {{parent}} something and can go on without the answer: call send_back. {{Parent}} reads it only when the work ends, so the agent decides what it can, leaves the question with its tool leave_pending, and does the rest.
 - Nothing is left that it can do: call let_through.
-- It only answered a question or a comment: call let_through; its open tasks stay open.`;
+- It only answered {{parent}}, or greeted back: call let_through; its open tasks stay open.`;
 
 /** The job of the review of a task the agent asks to drop. */
 const CANCEL = `# Your job now: may this task be dropped?
@@ -69,7 +70,7 @@ const fill = (text, values) => text.replace(/\{\{(\w+)\}\}/g, (_match, key) => v
  * @returns {string}
  */
 export function systemText(kind, { name, parent }) {
-  return `${fill(ROLE, { name, parent })}\n\n${fill(JOBS[kind], { parent })}`;
+  return `${fill(ROLE, { name, parent })}\n\n${fill(JOBS[kind], { parent, Parent: parent.charAt(0).toUpperCase() + parent.slice(1) })}`;
 }
 
 /** Characters of a task's outcome a plan shows: a line. */
@@ -161,7 +162,7 @@ export const SPLIT_ASKED = {
 
 /** What happened, for a review of a delivery. `again`: how often it tried since a task last ended. */
 export function deliveryHappened({ open, acted, again }) {
-  if (!acted) return `The agent wrote an answer without calling any tool, with ${open} tasks open.`;
+  if (!acted) return `The agent wrote an answer without calling any tool, ${open ? `with ${open} tasks open` : "before it did any work"}.`;
   return `The agent wants to deliver${open ? ` with ${open} tasks open` : ""}.${again > 1 ? ` It is its try number ${again} since a task last ended.` : ""}`;
 }
 

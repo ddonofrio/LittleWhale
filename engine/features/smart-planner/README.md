@@ -50,7 +50,7 @@ It is never called before the agent's first step, nor when `task_done` or `leave
 
 An answer is held while the agent waits, so its parent, or the user, does not receive it. In order:
 
-1. The agent ran nothing in this turn and has nothing open: it only talked, and the answer goes through.
+1. The agent ran nothing in this turn, has nothing open, and asks nothing: it only talked, and the answer goes through. When it asks something, a question mark ending a word, its planner judges: an agent that could start is sent back to decide what it can and leave the rest with `leave_pending`.
 2. `answersWithoutWork` answers were sent back in a row with nothing done between: it goes through, its open tasks named.
 3. The output limit cut the reply: that is no answer. The agent is told to go on, in a new turn, since DeepSeek Harness counts a turn with a cut reply as cut to its end; the message is still answered by the turn the work ends in (`turnContinues`, [host](../../host/README.md)).
 4. Tasks are open: the first `answersRefusedByRule` are sent back by rule with the current task.
@@ -78,7 +78,7 @@ Every record is of type `plugin:littlewhale/smart-planner`, in the session's log
 | `delivery` | An answer let through: `how` is `reviewed`, `unreviewed`, or `stuck` |
 | `split` | An agent stopped, with the parts |
 | `reviewing` | A review starts (`activity`, which the run's live line shows) |
-| `plan` | A change of the plan tree, in the root's session (`op`), which a restart reads back |
+| `plan` | A change of the plan tree, in the root's session (`change`), which a restart reads back |
 
 ```sh
 grep '"plugin:littlewhale/smart-planner"' <node>.trace.jsonl | jq -r '.data.text // empty'

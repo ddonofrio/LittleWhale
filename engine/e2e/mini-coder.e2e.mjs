@@ -1,6 +1,7 @@
 // The predefined Mini Coder as it ships (agents/, swarms/, harnesses/, and prompts/, each under its mini-coder/
 // folder), on the whole engine and the scripted model: the lead only launches its team and hands over the finished
-// file, every collaborator starts from its brief alone, the checker sees and works the page in the engine's browser
+// file, each agent has a planner that gives it its tasks and holds an answer that comes too early, what nobody but the
+// user can settle waits for the final answer, every collaborator starts from its brief alone, the checker sees and works the page in the engine's browser
 // in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
 // past any number of launches, with no limit on a reply or a thought. The script plays the models, so these tests say
 // what the catalog's items allow and show, not how well a model follows them.
@@ -12,6 +13,7 @@ import { fileURLToPath } from "node:url";
 import { call, harness, say, systemText, test, toolNames, toolResults } from "../testing/index.mjs";
 import { chromePrograms, firstPresent, programFile } from "../tools/browser/chrome.mjs";
 import { hostBackend } from "../features/os-sandbox/plugin.mjs";
+import { goOn, isPlanner, jobOf, lastText, letThrough, ownRequests, plan, plannerOf, plannerRequests, records, reviewIn } from "../features/smart-planner/e2e/scripts.mjs";
 import { closedPort, refIn } from "../tools/browser/e2e/site.mjs";
 
 const ROOT = fileURLToPath(new URL("../../", import.meta.url));
@@ -37,9 +39,20 @@ const defined = ({ id, name, toolDescription, prompts, tools }) => ({
   tools: tools.map((path) => json("tools", path).id),
 });
 
-/** Open Mini Coder's harness as it ships, on models that take images, with a script by agent id. */
-const open = (t, script) =>
+/**
+ * The routes of the agents' planners, which run on their agents' models: each answers from its script, by agent id, and
+ * without one changes nothing, lets every answer through, and adds nothing after a compaction.
+ */
+const planners = (script = {}) => {
+  const queues = Object.fromEntries(Object.entries(script).map(([id, steps]) => [id, [...steps]]));
+  const usual = (request) => (/deliver/.test(jobOf(request)) ? letThrough() : /help the agent go on/.test(jobOf(request)) ? call("orient", { needed: "Nothing more." }) : goOn());
+  return [{ match: isPlanner, respond: (request) => queues[request.model]?.shift() ?? usual(request) }];
+};
+
+/** Open Mini Coder's harness as it ships, on models that take images, with a script by agent id, and one for planners. */
+const open = (t, script, plannerScript) =>
   harness(t, {
+    routes: planners(plannerScript),
     features: "all",
     families: "all",
     agents: ["mini-coder", "mini-builder", "mini-checker", "mini-scout"].map((name) => ({ ...defined(agents[name]), input: ["text", "image"] })),
@@ -69,7 +82,7 @@ test("Mini Coder's lead only launches its team and presents: it has no tool that
   const answer = await h.send("Hi!");
   assert.equal(answer.text, "Hello! What shall we make?", "it talks with the user without launching anyone");
   const [request] = h.requests(LEAD);
-  assert.deepEqual(toolNames(request).sort(), ["present", "subagent"]);
+  assert.deepEqual(toolNames(request).sort(), ["leave_pending", "present", "subagent", "task_cancel_request", "task_change_request", "task_done"]);
   assert.match(everything(request), /You are Mini Coder/);
   const { description } = request.body.tools.find((tool) => tool.function.name === "subagent").function;
   for (const code of ["mini-builder", "mini-checker", "mini-scout"]) {
@@ -81,19 +94,69 @@ test("Mini Coder's lead only launches its team and presents: it has no tool that
 test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its context compacted on the way, and no request carries a limit on the reply or the thought", async (t) => {
   const launches = 120;
   const h = await open(t, {
-    [LEAD]: [...Array.from({ length: launches }, (_, index) => launch("mini-scout", `Question ${index + 1}. ${"detail ".repeat(400)}`)), say("All done.")],
+    [LEAD]: [...Array.from({ length: launches }, (_, index) => launch("mini-scout", `Question ${index + 1}. ${"detail ".repeat(400)}`)), call("task_done", { outcome: "All looked into." }), say("All done.")],
     [SCOUT]: Array.from({ length: launches }, (_, index) => say(`Answer ${index + 1}.`)),
-  });
+  }, { [LEAD]: [plan(["Look into everything"])] });
   const answer = await h.send("Look into everything.");
   assert.deepEqual([answer.reason, answer.text], ["completed", "All done."]);
   assert.equal(h.requests(SCOUT).length, launches);
   assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === SCOUT && event.change === "started").map((event) => event.session)).size, launches, "each launch is a new collaborator");
-  assert.ok(h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/compaction-strategy" && event.data.changed).length > 3, "the turn compacted more often than a counted limit allows");
+  const compactions = h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/compaction-strategy" && event.data.changed).length;
+  assert.ok(compactions > 3, "the turn compacted more often than a counted limit allows");
+  assert.equal(records(h, "told").filter((record) => record.what === "orientation").length, compactions, "and each time the lead was told where it is");
+  assert.ok(records(h, "review").every((record) => record.shown.tokens < 100_000 && !record.error), "its planner fits its window from the first launch to the last");
   for (const request of [...h.requests(LEAD), ...h.requests(SCOUT)]) {
     assert.deepEqual(["max_tokens", "max_completion_tokens", "max_output_tokens", "thinking_budget_tokens"].filter((field) => field in request.body), []);
   }
-  const { description } = h.requests(LEAD)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
+  const { description, parameters } = h.requests(LEAD)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
+  assert.ok(!Object.hasOwn(parameters.properties, "task_id"), "a finished collaborator is not continued");
   assert.doesNotMatch(description, /limits how many/, "the lead is not told to spare its launches");
+});
+
+test("a long job goes through its tasks: early answers and a question are sent back, a collaborator's work is split, and the user reads at the end what waits", async (t) => {
+  const h = await open(
+    t,
+    {
+      [LEAD]: [
+        launch("mini-builder", "Goal: write both notes."),
+        launch("mini-builder", "Goal: write a.txt."),
+        launch("mini-builder", "Goal: write b.txt."),
+        call("task_done", { outcome: "a.txt and b.txt are there" }),
+        say("All done!"),
+        say("Shall I check them as well?"),
+        launch("mini-checker", "Files: a.txt, b.txt"),
+        call("leave_pending", { item: "Do you want a third note?", blocks_task: false }),
+        call("task_done", { outcome: "both read well" }),
+        say("Both notes are written and checked."),
+      ],
+      [BUILDER]: [
+        call("write", { file_path: "draft.txt", content: "x" }),
+        call("write", { file_path: "a.txt", content: "a" }),
+        call("leave_pending", { item: "The brief names no title.", blocks_task: false }),
+        say("Changed: a.txt, new"),
+        call("write", { file_path: "b.txt", content: "b" }),
+        say("Changed: b.txt, new"),
+      ],
+      [CHECKER]: [call("read", { file_path: "a.txt" }), say("Result: PASS")],
+    },
+    {
+      [LEAD]: [plan(["Write the notes", "Check the notes"], { goal: "Two notes that read well." }), call("send_back", { message: "Yes, checking them is your task." }), letThrough()],
+      [BUILDER]: [call("split_work", { why: "Two files are two jobs.", parts: ["Write a.txt", "Write b.txt"] })],
+    },
+  );
+  const answer = await h.send("Write two notes and check them.");
+  assert.deepEqual([answer.reason, answer.text], ["completed", "Both notes are written and checked.\n\nWaiting for you:\n- Do you want a third note?"]);
+  assert.deepEqual(h.eventsOf("interaction"), [], "nobody was asked anything on the way");
+
+  const own = ownRequests(h, LEAD);
+  const [split, first] = toolResults(own.at(-1)).map((result) => result.text);
+  assert.match(split, /^<task id="mini-builder-1" state="stopped">[\s\S]*- Write a\.txt\n- Write b\.txt\n<\/task>/);
+  assert.match(first, /mini-builder-2 leaves this to you\.\n\nWaiting for you:\n- The brief names no title\.$/);
+  assert.match(lastText(own[5]), /^Not yet: 1 of your 2 tasks are open\.\nYour current task \(task 2 of 2\): Check the notes\./);
+  assert.match(lastText(own[6]), /^Your planner read your answer\. The work is not finished: Yes, checking them is your task\./);
+  assert.deepEqual(records(h, "held").map((record) => record.by), ["rule", "planner"]);
+  assert.deepEqual([...new Set([BUILDER, CHECKER].flatMap((id) => plannerRequests(h, id).map(plannerOf)))], ["mini-builder-1", "mini-builder-2", "mini-builder-3", "mini-checker-1"], "each collaborator has a planner of its own");
+  assert.match(reviewIn(plannerRequests(h, CHECKER)[0]), /Goal of lead: Two notes that read well\.\nThe task it helps with: Check the notes/);
 });
 
 test("Mini Coder builds a page and checks it by sight in a folder without git, each with a fresh context, and presents it to the user", { skip: CHROME ? false : "no Chrome or Chromium on this machine: the engine's browser tools are not offered" }, async (t) => {
@@ -113,18 +176,18 @@ test("Mini Coder builds a page and checks it by sight in a folder without git, e
   assert.equal((await h.files())["counter.html"], PAGE);
 
   for (const id of [BUILDER, CHECKER]) {
-    const [first] = h.requests(id);
+    const [first] = ownRequests(h, id);
     assert.doesNotMatch(everything(first), /teapot/, "a collaborator sees its brief, not the conversation");
     assert.match(everything(first), /counter\.html/);
   }
-  assert.ok(!toolNames(h.requests(CHECKER)[0]).some((name) => ["write", "edit"].includes(name)), "the checker changes nothing");
-  const [opened, clicked, pressed, seen] = toolResults(h.requests(CHECKER).at(-1)).map((result) => result.text);
+  assert.ok(!toolNames(ownRequests(h, CHECKER)[0]).some((name) => ["write", "edit"].includes(name)), "the checker changes nothing");
+  const [opened, clicked, pressed, seen] = toolResults(ownRequests(h, CHECKER).at(-1)).map((result) => result.text);
   assert.match(opened, /Not started/);
   assert.match(clicked, /Count 0/);
   assert.doesNotMatch(`${pressed}${seen}`, /Error/);
-  assert.match(everything(h.requests(CHECKER).at(-1)), /data:image\/png;base64,/, "the checker is sent the picture of the page");
+  assert.match(everything(ownRequests(h, CHECKER).at(-1)), /data:image\/png;base64,/, "the checker is sent the picture of the page");
 
-  const lead = h.requests(LEAD).at(-1);
+  const lead = ownRequests(h, LEAD).at(-1);
   assert.doesNotMatch(everything(lead), /fillRect|data:image/, "neither the page's code nor its picture enters the lead's context");
   assert.deepEqual(files(h).map((event) => [event.session, event.files.map((file) => [file.path, file.mediaType])]), [[h.node.session, [[join(h.folder, "counter.html"), "text/html"]]]]);
   assert.deepEqual(h.eventsOf("interaction"), [], "and nobody was asked to approve anything");
@@ -150,7 +213,7 @@ test("Mini Coder tries a project that needs its own server: a checker starts it,
   });
   const answer = await h.send("Make me a counter page and serve it.");
   assert.equal(answer.text, "It works!");
-  const requests = h.requests(CHECKER);
+  const requests = ownRequests(h, CHECKER);
   const [refused, , opened] = toolResults(requests[3]).map((result) => result.text);
   assert.match(refused, /start it with bash, the command ending in/);
   assert.match(opened, /Not started/);
@@ -170,6 +233,7 @@ test("a file a collaborator presents reaches the client as the lead's does", asy
     swarms: [{ ...swarm, agents: swarm.agents.filter(({ agentId }) => [LEAD, BUILDER].includes(agentId)), subagents: { ...swarm.subagents, agentIds: [BUILDER] } }],
     options: shipped.options,
     client: { shows: ["file"] },
+    routes: planners(),
     script: {
       [LEAD]: [launch("mini-builder", "Write note.txt."), say("Done.")],
       [BUILDER]: [call("write", { file_path: "note.txt", content: "hello\n" }), call("present", { files: [{ path: "note.txt" }] }), say("Changed: note.txt, new")],

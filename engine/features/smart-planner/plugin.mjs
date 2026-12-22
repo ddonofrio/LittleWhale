@@ -21,7 +21,7 @@ import { decide } from "./decisions.mjs";
 import { TASK_TOOLS } from "./feature.mjs";
 import { createPlanner, tokensOf } from "./planner.mjs";
 import { COMPACTION_HAPPENED, deliveryHappened, HAPPENED, parentOf, requestHappened, requestsText, reviewText, SPLIT_ASKED, systemText, toolsOf } from "./planner-texts.mjs";
-import { gateOf, minutesOf, reviewDue } from "./rules.mjs";
+import { asksIn, gateOf, minutesOf, reviewDue } from "./rules.mjs";
 import {
   askText, currentText, cutText, firmText, leftText, orientationText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
@@ -75,7 +75,7 @@ export async function apply(ctx, config) {
     init: emptyTree,
     apply: (state, event) => {
       const record = pluginRecordOf(event);
-      return record?.type === RECORD && record.data?.kind === "plan" ? applyOp(state, record.data) : state;
+      return record?.type === RECORD && record.data?.kind === "plan" ? applyOp(state, record.data.change) : state;
     },
   });
 
@@ -206,7 +206,7 @@ export async function apply(ctx, config) {
       const full = { ...op, ...(ending ? { calls: memory.taskCalls } : {}), agent: key, at: clock.now() };
       entry.tree = applyOp(entry.tree, full);
       try {
-        appendPluginRecord(entry.session, RECORD, { kind: "plan", ...full });
+        appendPluginRecord(entry.session, RECORD, { kind: "plan", change: full });
       } catch (error) {
         warn(`could not record the plan's ${op.op}`, error);
       }
@@ -476,7 +476,7 @@ export async function apply(ctx, config) {
     const full = { op: "ended", how: "stopped", agent: session, at: clock.now() };
     entry.tree = applyOp(entry.tree, full);
     try {
-      appendPluginRecord(entry.session, RECORD, { kind: "plan", ...full });
+      appendPluginRecord(entry.session, RECORD, { kind: "plan", change: full });
     } catch (error) {
       warn("could not record a subagent's end", error);
     }
@@ -544,11 +544,12 @@ export async function apply(ctx, config) {
     if (!memory.cut && last?.content.some((block) => block.type === "tool-call")) return;
     const text = last ? textOf(last) : "";
     const count = openTasks(node).length;
-    const gate = gateOf({ acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut }, options);
-    if (gate === "pass") {
+    const gate = gateOf({ acted: memory.acted, open: count, refusals: memory.refusals, held: memory.held, cut: memory.cut, asks: asksIn(text) }, options);
+    // An agent that only talked delivers no work: nothing of it is recorded but that a subagent has ended.
+    const talked = () => {
       if (node.parent !== null) change(agent, [{ op: "delivered" }]);
-      return;
-    }
+    };
+    if (gate === "pass") return talked();
     memory.tries += 1;
     if (gate === "stuck") return deliver(agent, { how: "stuck", text });
     if (gate === "refuse") {
@@ -556,6 +557,7 @@ export async function apply(ctx, config) {
       return hold(agent, "rule", memory.cut ? cutText(node) : refusedText(node));
     }
     const result = await reviewOf(agent, { kind: "delivery", why: "delivery", happened: deliveryHappened({ open: count, acted: memory.acted, again: memory.tries }), signal });
+    if (result.error && !count && !memory.acted) return talked();
     // Without its planner, work known to be open is held by the rule, up to the answers in a row that let any through.
     if (result.error && count && memory.acted) return hold(agent, "rule", refusedText(nodeOf(agent)));
     if (result.error) return deliver(agent, { how: "unreviewed", text, error: result.error });
@@ -567,8 +569,9 @@ export async function apply(ctx, config) {
       notice("info", `The planner of ${node.name} sent it back (review ${memory.reviews}, ${openTasks(back).length} tasks open): ${result.end.message}`);
       return hold(agent, "planner", sentBackText(result.end.message, back));
     }
-    // An answer to a question, with the work still to do: it goes to the user, and the plan stays as it is.
-    if (!memory.acted && node.parent === null && openTasks(nodeOf(agent)).length) return undefined;
+    // Talk with the user goes to the user, and the plan stays as it is, with the work still to do.
+    if (!memory.acted && node.parent === null) return undefined;
+    if (!memory.acted && !count) return talked();
     return deliver(agent, { how: "reviewed", text });
   }
 

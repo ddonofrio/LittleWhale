@@ -29,6 +29,7 @@ test("an agent with six tasks is told them one at a time, and delivers when none
 
   assert.deepEqual(records(h, "task").map((record) => [record.task, record.status]), SIX.map((_title, index) => [index + 1, "done"]));
   assert.match(records(h, "task")[0].text, /^lead: task 1 done, "One": One is made \(0 calls\)\. Now on task 2, "Two"\.$/);
+  assert.deepEqual([...new Set(records(h).filter((record) => !record.text).map((record) => record.kind))].sort(), ["plan", "reviewing"], "the lines of the log are all that hold a text");
   const reviews = records(h, "review");
   assert.deepEqual(reviews.map((record) => [record.review, record.why, record.error]), [["step", "planning", null], ["delivery", "delivery", null]]);
   assert.match(reviews[0].text, /^Planner of lead, review 1 \(every step until there is a plan\): goal: The work is done\. \| wrote 6 tasks: One; Two; Three; Four; Five; Six \| looks again after 30 calls or 30 minutes\. Read 3 messages, about \d+ of \d+ tokens; 1 request, \d+ in, \d+ out, [\d.]+ s\.$/);
@@ -108,4 +109,20 @@ test("a task tool called without its arguments says which is missing", async (t)
   await h.send("Go.");
   const results = toolResults(ownRequests(h).at(-1)).map((result) => result.text);
   for (const [index, missing] of ["outcome", "reason", "reason", "blocks_task"].entries()) assert.match(results[index], new RegExp(missing));
+});
+
+test("no permission mode asks the user about a task tool", async (t) => {
+  covers(t, "smart-planner#never-asks");
+  for (const permissionMode of ["read-only", "ask", "auto"]) {
+    const h = await supervise(
+      t,
+      {
+        lead: [call("read", { file_path: "a.txt" }), call("leave_pending", { item: "a key", blocks_task: false }), call("task_change_request", { change: "x", reason: "y" }), call("task_cancel_request", { reason: "x" }), done("read"), say("Read.")],
+        planner: [plan(["One", "Two"]), call("refuse", { why: "No." }), call("accept", {}), letThrough()],
+      },
+      { features: ["permission-modes", "permission-rules", "risk-classifier", "approval-flow"], agents: [{ tools: ["read"] }], files: { "a.txt": "a" }, options: { "permission-modes": { permissionMode } }, client: { approvals: true }, answer: () => ({ choice: "once" }) },
+    );
+    assert.match((await h.send("Read it.")).text, /^Read\./);
+    assert.deepEqual(h.eventsOf("interaction").map((event) => event.tool).filter((tool) => tool !== "read"), [], permissionMode);
+  }
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, progressOf, promptRoom, reviewDue } from "./rules.mjs";
+import { asksIn, cadenceOf, FACTOR, factorOf, gateOf, minutesOf, newestThatFit, progressOf, promptRoom, reviewDue } from "./rules.mjs";
 import { applyOp, emptyTree } from "./tree.mjs";
 
 const OPTIONS = { everyStepUntilPlanned: true, reviewAfterCalls: 10, reviewAfterMinutes: 10, longestCalls: 30, longestMinutes: 30, callsBeforeSplit: 100, correctionsBeforeSplit: 3, ruleRefusals: 1, stuckAnswers: 3 };
@@ -53,17 +53,24 @@ test("after a failed review the next step tries again, then ever later ones", ()
   assert.equal(why(node(), { failures: 30, calls: 10 }), "planning");
 });
 
-const gate = (input) => gateOf({ acted: true, open: 0, refusals: 0, held: 0, cut: false, ...input }, OPTIONS);
+const gate = (input) => gateOf({ acted: true, open: 0, refusals: 0, held: 0, cut: false, asks: false, ...input }, OPTIONS);
 
 test("an agent that only talked answers freely", () => {
   assert.equal(gate({ acted: false }), "pass");
   assert.equal(gate({ acted: false, cut: true }), "pass");
 });
 
+test("a question asked before any work is judged by the planner, until it was sent back too often", () => {
+  assert.equal(gate({ acted: false, asks: true }), "review");
+  assert.equal(gate({ acted: false, asks: true, held: 3 }), "pass");
+  for (const text of ["Which colour?", "Do you want **blue or red?** Tell me.", "¿Qué color?\nDime."]) assert.equal(asksIn(text), true, text);
+  for (const text of ["Hello!", "It opens page.html?at=3 at once."]) assert.equal(asksIn(text), false, text);
+});
+
 test("an answer with open tasks is refused by rule first, then judged by the planner", () => {
   assert.equal(gate({ open: 2 }), "refuse");
   assert.equal(gate({ open: 2, refusals: 1 }), "review");
-  assert.equal(gateOf({ acted: true, open: 2, refusals: 0, held: 0, cut: false }, { ...OPTIONS, ruleRefusals: 0 }), "review");
+  assert.equal(gateOf({ acted: true, open: 2, refusals: 0, held: 0, cut: false, asks: false }, { ...OPTIONS, ruleRefusals: 0 }), "review");
 });
 
 test("work with nothing open, and an answer without work while tasks are open, are judged by the planner", () => {

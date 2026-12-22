@@ -77,7 +77,8 @@ export default {
   behaviors: [
     { id: "task-by-task", text: "The agent is told its tasks one at a time: when it reports one done it reads the next, until none is left and it is told to answer.", on: "scripted" },
     { id: "nothing-planned-first", text: "The agent's first request goes out before its planner is called.", on: "scripted" },
-    { id: "talk-passes", text: "An agent that only talked answers without a review.", on: "scripted" },
+    { id: "talk-passes", text: "An agent that only talked, and asks nothing, answers without a review.", on: "scripted" },
+    { id: "question-sent-back", text: "An answer that asks its parent something while there is work the agent can do is judged by the planner, before any work too, and sent back; the question reaches the parent with the final answer.", on: "scripted" },
     { id: "early-answer-held", text: "An answer given with open tasks is sent back by rule the first time and judged by the planner the next; the work goes on, and its final answer is delivered.", on: "scripted" },
     { id: "question-answered", text: "With tasks open, an answer to the user's question that ran no tool goes to the user when the planner lets it, and the tasks stay open.", on: "scripted" },
     { id: "open-tasks-settled", text: "A planner that lets an answer through with tasks open is told to settle them first.", on: "scripted" },
@@ -99,6 +100,7 @@ export default {
     { id: "found-after-restart", text: "A session continued in a new node finds its goal, its tasks, and the current one.", on: "scripted" },
     { id: "stop-is-a-stop", text: "The user's stop ends the turn, also while a planner is at work.", on: "scripted" },
     { id: "cut-answer-goes-on", text: "A reply the output limit cut is not taken for the answer: the agent goes on, and the answer it ends with counts as whole.", on: "scripted" },
+    { id: "never-asks", text: "No permission mode asks the user about a task tool.", on: "scripted" },
     { id: "recorded", text: "Each review, held answer, message, task that ended, and delivery is a record in the agent's log with a line that says what happened.", on: "scripted" },
   ],
   /**

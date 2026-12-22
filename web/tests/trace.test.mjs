@@ -46,7 +46,7 @@ test("what an agent's planner did is a note where it happened, and its bookkeepi
   const events = [
     event("root", "turn/start", { turn: 1 }),
     event("root", "step/start", { turn: 1, step: 1 }),
-    event("root", type, { kind: "plan", op: "goal", goal: "g" }),
+    event("root", type, { kind: "plan", change: { op: "request", text: "Go." } }),
     event("root", type, { kind: "reviewing", activity: "Planner reviewing lead" }),
     event("root", type, { kind: "review", text: "Planner of lead, review 1: goal: g." }),
   ];

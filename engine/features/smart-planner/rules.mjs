@@ -55,26 +55,31 @@ export function reviewDue({ node, work, now, options }) {
 /**
  * What happens to an agent's final answer before it reaches its parent.
  *
- * - `pass`: the agent only talked: it ran nothing in this turn, and has nothing open. Nothing is recorded.
+ * - `pass`: the agent only talked: it ran nothing in this turn, has nothing open, and asks nothing. Nothing is
+ *   recorded.
  * - `refuse`: the harness sends it back by rule, without asking a model.
  * - `review`: its planner decides.
  * - `stuck`: it answered this many times in a row without doing anything between; the answer goes through as it is.
  *
  * An answer the output limit cut is no delivery: the agent is told to go on. An agent that ran nothing in this turn
- * but has open tasks may only have answered a question, so its planner reads what it was.
- * @param {{ acted: boolean, open: number, refusals: number, held: number, cut: boolean }} input  `refusals`: answers
+ * but has open tasks may only have answered a question, so its planner reads what it was. One that asks something
+ * before it did anything may be putting off work it could start on, so its planner reads that too.
+ * @param {{ acted: boolean, open: number, refusals: number, held: number, cut: boolean, asks: boolean }} input  `refusals`: answers
  *   refused by rule since a task last ended or the planner last judged one; `held`: answers in a row sent back with no
  *   tool call between them
  * @param {{ ruleRefusals: number, stuckAnswers: number }} options
  * @returns {"pass" | "refuse" | "review" | "stuck"}
  */
-export function gateOf({ acted, open, refusals, held, cut }, { ruleRefusals, stuckAnswers }) {
-  if (!acted && !open) return "pass";
+export function gateOf({ acted, open, refusals, held, cut, asks }, { ruleRefusals, stuckAnswers }) {
+  if (!acted && !open) return asks && !cut && held < stuckAnswers ? "review" : "pass";
   if (held >= stuckAnswers) return "stuck";
   if (cut) return "refuse";
   if (open && acted && refusals < ruleRefusals) return "refuse";
   return "review";
 }
+
+/** Whether a text asks something: a question mark, of any script, that ends a word. */
+export const asksIn = (text) => /[?？؟](?=$|[\s"'’”)\]*_])/u.test(text);
 
 /**
  * The newest entries of a chat that fit a number of tokens, whole: the oldest are left out first. An entry too long

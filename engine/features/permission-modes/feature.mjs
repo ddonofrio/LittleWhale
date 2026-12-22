@@ -3,7 +3,6 @@
 // a client may change a live session's mode, and the change is kept in its log. plugin.mjs keeps each session's
 // mode and provides the tables.
 import { presetIdOf } from "../provider-connections/agent-models.mjs";
-import { toolDeclarations } from "../../definition/arguments.mjs";
 import { MODES } from "./rule.mjs";
 
 /** The plugin's file URL, as the patch names it. */
@@ -54,15 +53,15 @@ export default {
     { id: "resume-keeps-mode", text: "A resumed session keeps the mode the client last set.", on: "scripted" },
   ],
   /**
-   * The root row of the plugin: each agent's mode and tools, by preset.
-   * @param {{ definition: { agents: { id: string, tools: string[] }[] }, options: { sessionModeOverride: boolean }, optionsFor: (agent: object) => { permissionMode: string }, families?: object[] }} input
+   * The root row of the plugin: each agent's mode and tools, by preset: those it lists and those features give it, such
+   * as a planner's task tools. A tool declared as another (an alias) is decided as the call of that one it makes.
+   * @param {{ definition: { agents: { id: string, tools: string[] }[] }, options: { sessionModeOverride: boolean }, optionsFor: (agent: object) => { permissionMode: string }, declarations: (agent: object) => Record<string, object> }} input
    */
-  compile({ definition, options, optionsFor, families = [] }) {
-    const declared = toolDeclarations(families);
+  compile({ definition, options, optionsFor, declarations }) {
     const agents = Object.fromEntries(
       definition.agents.map((agent) => [
         presetIdOf(agent.id),
-        { agentId: agent.id, mode: MODES.includes(optionsFor(agent).permissionMode) ? optionsFor(agent).permissionMode : "ask", tools: Object.fromEntries(agent.tools.filter((id) => declared[id]).map((id) => [id, declared[id]])) },
+        { agentId: agent.id, mode: MODES.includes(optionsFor(agent).permissionMode) ? optionsFor(agent).permissionMode : "ask", tools: Object.fromEntries(Object.entries(declarations(agent)).filter(([, declaration]) => !declaration.as)) },
       ]),
     );
     return { root: [{ id: "littlewhale-permission-modes", name: PLUGIN, config: { agents, override: options.sessionModeOverride } }] };

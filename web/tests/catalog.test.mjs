@@ -110,7 +110,8 @@ const OWN_CHANGES = {
   // has one tool to work with, the launch, so it is never taken away. Receipts for old arguments are off: the token budget
   // subtracts their saving twice (tool-argument-elision's README, Limits), so in a long turn the context would fill
   // unseen; the checkpoint frees the same room. The swarm memory is off: it is kept by swarm id across
-  // runs, so it would carry one project's notes into another's.
+  // runs, so it would carry one project's notes into another's. Each agent has a planner and is told how long its task
+  // takes, and a finished collaborator is not continued: every need gets a fresh one.
   "Mini Coder": [
     ...MINI_CODER_FREE,
     "tool-call-caps.toolCaps",
@@ -127,6 +128,9 @@ const OWN_CHANGES = {
     "permission-rules.sensitivePaths",
     "browser-agent-policy.browserPermissions",
     "browser-agent-policy.browserHistory",
+    "smart-planner.smartPlanner",
+    "task-chronometer.taskChronometer",
+    "subagents.resumeChild",
   ],
   // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
   // private home has no git identity, and the author is the one each call's first message names.

@@ -447,7 +447,7 @@
       "childDeniedTools": [
         "ask_user_question"
       ],
-      "resumeChild": true
+      "resumeChild": false
     },
     "agent-messaging": {
       "notifyParentOfUserSteer": true
@@ -481,7 +481,7 @@
       "goalWaits": true
     },
     "smart-planner": {
-      "smartPlanner": false,
+      "smartPlanner": true,
       "reviewEveryStepUntilPlanned": true,
       "reviewAfterCalls": 10,
       "reviewAfterMinutes": 10,
@@ -499,7 +499,7 @@
       "plannerTimeoutMinutes": 30
     },
     "task-chronometer": {
-      "taskChronometer": false,
+      "taskChronometer": true,
       "chronometerMinutes": 5
     },
     "mcp": {

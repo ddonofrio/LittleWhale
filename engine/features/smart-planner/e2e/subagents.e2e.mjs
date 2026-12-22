@@ -107,7 +107,7 @@ test("a subagent's subagent has its own planner, under the task it was launched 
   await h.send("Build it.");
   assert.match(reviewIn(plannerRequests(h, "tester")[0]), /Goal of coder-1: A thing that works\.\nThe task it helps with: Test it/);
   assert.match(resultsOf(h, "coder")[1], /tester-1 leaves this to you\.\n\nWaiting for you:\n- a bigger screen$/);
-  const plans = h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/smart-planner" && event.data.op === "open").map((event) => [event.data.name, event.data.serves?.task ?? null]);
+  const plans = h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/smart-planner" && event.data.change?.op === "open").map((event) => [event.data.change.name, event.data.change.serves?.task ?? null]);
   assert.deepEqual(plans, [["lead", null], ["coder-1", null], ["tester-1", 1]], "one tree, in the root's log");
   assert.ok(!/leaves this/.test(resultsOf(h)[0]), "what the tester left is its parent's to pass on");
 });

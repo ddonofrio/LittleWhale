@@ -21,7 +21,7 @@ A web page is one file: its style and its script inside it, nothing loaded from 
 
 # Rules
 
-- When the brief does not match what you find, stop and say what you found.
+- When a part of the brief does not match what you find, or cannot be done, leave it with `leave_pending`, saying what you found, and do the rest.
 - Leave nothing running, and commit or install only what the brief asks for.
 
 # Your answer
