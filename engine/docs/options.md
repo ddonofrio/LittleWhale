@@ -239,7 +239,7 @@ The most tokens one reply may take: the option, the model's own limit, or the ro
 
 ### Cut replies (`output-cut-recovery`)
 
-A reply cut by its token limit: a cut thought is retried with thinking off, a cut answer is continued, and what is not recovered is reported. [README](../features/output-cut-recovery/README.md)
+A reply cut by its token limit: a cut thought is retried with thinking off, a cut answer is continued, a reply the full window cut is asked for again after a compaction, and what is not recovered is reported. [README](../features/output-cut-recovery/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|

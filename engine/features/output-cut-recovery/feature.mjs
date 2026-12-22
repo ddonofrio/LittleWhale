@@ -1,7 +1,7 @@
 // The output-cut-recovery feature: what happens when a reply ends because it reached its token limit. A thought
 // cut before any answer is retried with thinking off from where it had got to; an answer cut mid-way is continued,
-// by assistant prefill or by a message asking to continue, unless it is an echo loop; and a reply the engine stops
-// recovering is reported. Every recovery happens inside the step that was cut, so the reply the session logs is
+// by assistant prefill or by a message asking to continue, unless it is an echo loop; a reply of any kind that the
+// window cut is asked for again after a compaction; and a reply the engine stops recovering is reported. Every recovery happens inside the step that was cut, so the reply the session logs is
 // the whole one. The rules are rules.mjs, the joining of the attempts stream.mjs, the plugin plugin.mjs, and the
 // gateway transform that turns thinking off transforms.mjs.
 import { declaredModels } from "../output-token-cap/feature.mjs";
@@ -23,7 +23,7 @@ export function openrouterRoutes(definition, routes) {
 export default {
   id: "output-cut-recovery",
   title: "Cut replies",
-  summary: "A reply cut by its token limit: a cut thought is retried with thinking off, a cut answer is continued, and what is not recovered is reported.",
+  summary: "A reply cut by its token limit: a cut thought is retried with thinking off, a cut answer is continued, a reply the full window cut is asked for again after a compaction, and what is not recovered is reported.",
   options: [
     {
       id: "lengthContinuations",
@@ -32,7 +32,7 @@ export default {
       max: 10,
       unlimited: true,
       label: "Continuations per step",
-      help: "How many times one step may be continued after its reply was cut by the token limit: a thought retried with thinking off, or an answer continued. 0 ends the turn with the reply as it was cut, and a warning; no limit continues it while the window has room.",
+      help: "How many times one step may be continued after its reply was cut by the token limit: a thought retried with thinking off, an answer continued, or, when the window was full, any reply asked for again after a compaction. 0 ends the turn with the reply as it was cut, and a warning; no limit continues it while there is room, compacting to make it.",
       presets: { littlewhale: 2, deepseek: 0, kilo: 0, unsloth: 2 },
       from: { deepseek: "none: the turn ends max-tokens", kilo: "none: a warning that the response may be incomplete", unsloth: "_MAX_LENGTH_CONTINUATIONS = 2" },
     },
@@ -61,6 +61,11 @@ export default {
     { id: "off-warns", text: "With no continuations, a cut reply ends the turn max-tokens, never completed, and a notice carries Kilo Code's output-limit warning, or its reasoning variant when only a thought was written.", on: "scripted" },
     { id: "steps-not-counted", text: "Continuations happen inside the cut step: they add no step, so the step limit counts the step once.", on: "scripted" },
     { id: "must-fit", text: "A continuation whose prompt would not fit in the model's window is not sent.", on: "scripted" },
+    { id: "window-cut-call", text: "A reply the window cuts inside a tool call, in a harness that compacts, is compacted and asked for again in the same step: the cut call runs nothing and is not in the next request, which ends with what the model is told to do; the call written again runs and the turn completes.", on: "scripted" },
+    { id: "window-cut-answer", text: "An answer the window cuts is continued after a compaction, and the turn's answer is the whole of it.", on: "scripted" },
+    { id: "window-cut-thought", text: "A thought the window cuts is retried after a compaction, with thinking off.", on: "scripted" },
+    { id: "window-cut-stops", text: "A reply the window cuts again when compacting left the prompt no smaller is left cut, whatever the number of continuations.", on: "scripted" },
+    { id: "cap-cut-not-compacted", text: "A reply its own cap cuts is not compacted for: a cut answer is continued as it is, and a cut tool call ends the turn max-tokens.", on: "scripted" },
     { id: "live-continued", text: "A live small model with a tiny reply limit, asked for a long answer, is continued until it finishes.", on: "live" },
   ],
   /**

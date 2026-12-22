@@ -18,12 +18,30 @@ export function withoutReplay(finish) {
   return rest;
 }
 
+/** The block index of a text an earlier request of the step wrote; no attempt's own block has it. */
+const KEPT_INDEX = -1;
+
+/**
+ * An attempt that goes on from a text an earlier request of the step wrote: the text first, as a block of its own.
+ * @param {string} text  nothing is added when it is empty
+ * @param {AsyncIterable<object>} attempt
+ * @returns {AsyncGenerator<object>}
+ */
+export async function* after(text, attempt) {
+  if (text) {
+    yield { type: "block-start", index: KEPT_INDEX, blockType: "text" };
+    yield { type: "text-delta", index: KEPT_INDEX, text };
+    yield { type: "block-end", index: KEPT_INDEX, block: { type: "text", text } };
+  }
+  yield* attempt;
+}
+
 /**
  * Join the attempts of one step into one chunk stream.
  * @param {AsyncIterable<object>} first  the step's own stream
- * @param {(end: { finish: object, usage: object | null, output: Output, attempt: number }) => Promise<AsyncIterable<object> | null> | AsyncIterable<object> | null} next
+ * @param {(end: { finish: object, usage: object | null, output: Output, attempt: number }) => Promise<AsyncIterable<object> | { finish: object } | null> | AsyncIterable<object> | { finish: object } | null} next
  *   called when an attempt finishes, with its finish chunk, its usage, and what the step wrote so far; returns the
- *   next attempt's stream, or null to end the step with this attempt's finish
+ *   next attempt's stream, null to end the step with this attempt's finish, or `{ finish }` to end it with another
  * @returns {AsyncGenerator<object>}
  */
 export async function* joinAttempts(first, next) {
@@ -63,9 +81,10 @@ export async function* joinAttempts(first, next) {
       yield { ...chunk, index };
     }
     const following = finish ? await next({ finish, usage: usage?.usage ?? null, output: { ...output }, attempt: number }) : null;
-    if (!following) {
+    if (!following || following.finish) {
       if (usage) yield usage;
-      if (finish) yield number > 1 ? withoutReplay(finish) : finish;
+      if (following) yield following.finish;
+      else if (finish) yield number > 1 ? withoutReplay(finish) : finish;
       return;
     }
     attempt = following;

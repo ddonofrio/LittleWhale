@@ -113,7 +113,7 @@ export async function apply(ctx, config) {
    * Free an agent's context with its strategy.
    * @param {object} agent
    * @param {{ reason: string, turn: number | null, step: number, signal?: AbortSignal, threshold?: number, target?: number, forced?: boolean, entering?: object[], route?: object, refused?: number }} request
-   *   `reason`: what triggered it (pressure, overflow, manual, model-switch, cut-thought, payload); `forced`: tail 0
+   *   `reason`: what triggered it (pressure, overflow, manual, model-switch, cut-thought, cut-reply, payload); `forced`: tail 0
    *   but the current user message; `target`: the tokens to aim for, when the trigger knows better than the strategy
    * @returns {Promise<{ changed: boolean, strategy: string, before: number, after: number, fallback?: string, error?: string, limits: object }>}
    */

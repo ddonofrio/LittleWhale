@@ -34,6 +34,17 @@ export function capOf({ option, modelLimit, catalog = false, room }) {
 }
 
 /**
+ * Whether a cap is only the room the prompt leaves in the window, lower than every limit of the reply's own: the
+ * window, not a cap, then cuts the reply.
+ * @param {{ option: number | null, modelLimit: number | null, catalog?: boolean, room: number | null }} input  as capOf's
+ * @returns {boolean}
+ */
+export function capIsRoom(input) {
+  const cap = capOf(input);
+  return cap !== null && Number.isFinite(input.room) && cap < capOf({ ...input, room: null });
+}
+
+/**
  * The room a request's prompt leaves in a window, estimated at four characters a token, for when the token-budget
  * feature, which measures it better, is not mounted.
  * @param {{ window: number | null, messages?: object[], tools?: object[] }} input

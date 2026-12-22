@@ -57,7 +57,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`sampling/`](sampling/README.md) | Sampling | The sampling settings each model request is sent with, and the recommendations used for a model the agent does not set. |
 | [`reasoning/`](reasoning/README.md) | Reasoning | Whether models think by default, whether past thoughts are kept, the thinking budget, and thoughts written inside the answer. |
 | [`output-token-cap/`](output-token-cap/README.md) | Reply length | The most tokens one reply may take: the option, the model's own limit, or the room the prompt leaves in the window, whichever is least. |
-| [`output-cut-recovery/`](output-cut-recovery/README.md) | Cut replies | A reply cut by its token limit: a cut thought is retried with thinking off, a cut answer is continued, and what is not recovered is reported. |
+| [`output-cut-recovery/`](output-cut-recovery/README.md) | Cut replies | A reply cut by its token limit: a cut thought is retried with thinking off, a cut answer is continued, a reply the full window cut is asked for again after a compaction, and what is not recovered is reported. |
 | [`abnormal-finish/`](abnormal-finish/README.md) | Empty and blocked replies | A reply with no usable output is asked for again; a reply that only thought is accepted, retried, or shown as the answer; a filtered reply ends the turn. |
 | [`structured-output/`](structured-output/README.md) | Structured output | The lead's answer is a JSON object that fits a schema, reported through a tool or asked of the server. |
 | [`model-request-retry/`](model-request-retry/README.md) | Model request retries | Retrying a failed model request, how long to wait between tries, and handing the request to the agent's next model. |

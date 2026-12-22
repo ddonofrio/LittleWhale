@@ -5,6 +5,7 @@
 // - on a provider's context-overflow error before any output (`agent/request-error`), compacting with no tail but
 //   the current user message and re-sending the step, at most `overflowRetries` times a turn, or, with no limit,
 //   while each compaction leaves the prompt smaller than the one before;
+// - for output-cut-recovery, after a reply the window cut (`compactForReply`), before the step is asked for again;
 // - on a model switch (`agent/request`), against the new model's window;
 // - on the `compact` command, once, even below the threshold, while the agent is idle.
 // How many compactions a turn may run and what happens when the prompt still cannot fit are the
@@ -302,6 +303,23 @@ export async function apply(ctx, config) {
       const compaction = ctx.get("littlewhaleCompaction");
       if (!compaction) return { changed: false, after: budget.measure(agent).measured, error: "No compaction strategy is mounted." };
       return compaction.compact(agent, { reason, turn: null, step: 0, signal, target: Math.max(0, target), forced: true });
+    },
+    /**
+     * Compact an agent inside its step, after a reply the window cut, so that asking again leaves the reply more
+     * room: all the strategy can free, as many times as the turn's limits allow. A prompt still over the budget is
+     * the compaction-limits-and-refusals feature's to send or to refuse, which ends the turn by throwing.
+     * @param {object} agent
+     * @param {{ turn: number, step: number, signal?: AbortSignal }} input
+     * @returns {Promise<{ after: number } | null>}  the prompt's tokens now, or null when the agent's context is not
+     *   compacted automatically
+     */
+    async compactForReply(agent, { turn, step, signal }) {
+      const options = optionsOf(agent);
+      if (!options.autoCompact || !ctx.get("littlewhaleCompaction")) return null;
+      const limits = await budget.limits(agent, undefined, signal);
+      if (limits.window === null) return null;
+      const { after } = await relieve(agent, { reason: "cut-reply", turn, step, signal, forced: true, limits, threshold: thresholdOf(limits, options.thresholdPercent), measured: budget.measure(agent).measured });
+      return { after };
     },
     /** Whether a compaction is already scheduled for after an agent's turn. */
     scheduled: (agent) => Boolean(states.get(String(agent.id))?.pending),

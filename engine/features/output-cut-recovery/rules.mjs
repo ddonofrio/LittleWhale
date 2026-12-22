@@ -7,6 +7,8 @@
 // `thinking_exhausted_message`, `reasoning_cap_spent_message`), and the length continuations of llama_cpp.py.
 // Kilo Code's warnings are from packages/opencode/src/kilocode/session/processor.ts (MIT, commit 7c44bcc).
 
+import { usageTokens } from "../token-budget/estimate.mjs";
+
 /** The values of `answerContinuation`. */
 export const ANSWER_CONTINUATIONS = ["prefill", "message", "off"];
 
@@ -45,6 +47,24 @@ export const ACT_NOW_TEXT = "You ran out of room while thinking, so nothing was 
  * `message`). LittleWhale's own: no source project continues without prefill.
  */
 export const CONTINUE_TEXT = "Continue exactly where you stopped.";
+
+/**
+ * Stands in for a cut tool call, as the assistant's message, when the reply wrote no text before it: the call itself
+ * is not shown, so nothing in the conversation looks like a call that ran. LittleWhale's own.
+ */
+export const CUT_CALL_PROGRESS = "I was writing a tool call.";
+
+/**
+ * Sent as a user message when the window, not a cap, cut a reply inside a tool call, once the context was compacted:
+ * what happened, that nothing ran, and how to get a long content through. LittleWhale's own.
+ */
+export const CUT_CALL_TEXT = "Your reply filled the context window before the tool call was complete, so no tool call in it ran. Make the call again. If its content is long, write it in parts: a first part in this call, and each other part in a call of its own after it.";
+
+/** The code of the failure that ends a request whose reply the window cut, so that the step is asked for again. */
+export const WINDOW_CUT_CODE = "REPLY_CUT_BY_WINDOW";
+
+/** Its message; the log keeps it with the attempt, and no turn ends with it. */
+export const WINDOW_CUT_MESSAGE = "The reply filled the model's window. The context was compacted and the model is asked again.";
 
 /** Kilo Code's `OUTPUT_LENGTH_WARNING`, a notice when a cut reply that wrote an answer or a call is left as it is. */
 export const OUTPUT_LENGTH_WARNING = "The model hit its output limit, so this response may be incomplete.";
@@ -162,33 +182,58 @@ export function decideCut({ output, continued, limit, answerContinuation }) {
 }
 
 /**
+ * What to do with a reply the window cut, when the agent's context can be compacted: ask for it again after a
+ * compaction, whatever it was writing. The options that bound continuations bound these too.
+ * @param {object} input  as decideCut's
+ * @returns {{ kind: "thought" } | { kind: "call" } | { kind: "answer", mode: "prefill" | "message" } | { kind: "stop", why: string }}
+ */
+export function decideWindowCut({ output, continued, limit, answerContinuation }) {
+  if (output.calls === 0) return decideCut({ output, continued, limit, answerContinuation });
+  if (limit === 0) return { kind: "stop", why: "calls" };
+  if (limit !== null && continued >= limit) return { kind: "stop", why: "exhausted" };
+  return { kind: "call" };
+}
+
+/**
+ * Whether asking again after a compaction can end otherwise than the cut before it: the first time in a step it can,
+ * since the model is told what happened; after that, only a smaller prompt leaves the reply more room.
+ * @param {{ before: number | null, after: number }} prompts  the prompt's tokens after the step's compaction before this one, null when this is the first, and after this one
+ * @returns {boolean}
+ */
+export function leavesMoreRoom({ before, after }) {
+  return before === null || after < before;
+}
+
+/**
  * The messages a continuation adds after the request's own, in order, as `{ role, text }`: after a cut thought, its
  * progress and the act-now message; after a cut answer asked to continue, the partial answer and the continue
- * message. A prefilled answer adds no message here: the gateway's `prefill` field puts the partial last.
- * @param {{ kind: "thought" } | { kind: "answer", mode: string }} plan
+ * message; after a cut call, the text before it and what became of the call. A prefilled answer adds no message here:
+ * the gateway's `prefill` field puts the partial last.
+ * @param {{ kind: "thought" } | { kind: "call" } | { kind: "answer", mode: string }} plan
  * @param {{ text: string, reasoning: string }} output  what the step wrote so far
  * @returns {{ role: "assistant" | "user", text: string }[]}
  */
 export function continuationMessages(plan, output) {
   if (plan.kind === "thought") return [{ role: "assistant", text: thoughtProgressText(output.reasoning) }, { role: "user", text: ACT_NOW_TEXT }];
+  if (plan.kind === "call") return [{ role: "assistant", text: output.text.trim() ? output.text : CUT_CALL_PROGRESS }, { role: "user", text: CUT_CALL_TEXT }];
   if (plan.mode === "message") return [{ role: "assistant", text: output.text }, { role: "user", text: CONTINUE_TEXT }];
   return [];
 }
 
 /**
- * Whether a thought was cut by the window rather than the reply's cap: the prompt and the reply filled the window.
- * Unknown usage or window counts as the window when no cap is known, and as the cap otherwise.
- * @param {{ usage: { inputTokens?: number, outputTokens?: number, cacheReadTokens?: number } | null, window: number | null, cap: number | null }} input
+ * Whether a reply was cut by the window rather than its cap: the prompt and the reply filled the window, or the cap
+ * was only the room the prompt left in it. Unknown usage or window counts as the window when no cap of its own is
+ * known, and as the cap otherwise.
+ * @param {{ usage: { inputTokens?: number, outputTokens?: number, cacheReadTokens?: number } | null, window: number | null, cap: number | null, capIsRoom?: boolean }} input
+ *   `capIsRoom`: the cap is the window's room, estimated, not a limit of the reply's own
  * @returns {boolean}
  */
-export function cutByWindow({ usage, window, cap }) {
+export function cutByWindow({ usage, window, cap, capIsRoom = false }) {
   const output = usage?.outputTokens ?? null;
-  if (cap !== null && output !== null && output >= cap) return false;
-  if (window !== null && usage) {
-    const used = (usage.inputTokens ?? 0) + (usage.cacheReadTokens ?? 0) + (output ?? 0);
-    return used >= window - WINDOW_SLACK_TOKENS;
-  }
-  return cap === null;
+  if (window !== null && usage && usageTokens(usage) >= window - WINDOW_SLACK_TOKENS) return true;
+  if (cap !== null && output !== null && output >= cap) return capIsRoom;
+  if (window !== null && usage) return false;
+  return cap === null || capIsRoom;
 }
 
 /**

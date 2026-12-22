@@ -5,9 +5,13 @@ import {
   capSpentText,
   CONTINUE_TEXT,
   continuationMessages,
+  CUT_CALL_PROGRESS,
+  CUT_CALL_TEXT,
   cutByWindow,
   decideCut,
+  decideWindowCut,
   isRepetitionDominated,
+  leavesMoreRoom,
   OUTPUT_LENGTH_WARNING,
   REASONING_LENGTH_WARNING,
   reportOf,
@@ -73,6 +77,34 @@ test("a continuation adds the thought's progress and the act-now message, or the
     { role: "user", text: CONTINUE_TEXT },
   ]);
   assert.deepEqual(continuationMessages({ kind: "answer", mode: "prefill" }, out("Half")), []);
+});
+
+test("a reply the window cut is asked for again whatever it was writing, within the continuations", () => {
+  const decide = (output, input = {}) => decideWindowCut({ output, continued: 0, limit: 2, answerContinuation: "message", ...input });
+  assert.deepEqual(decide(out("Writing it.", "t", 1)), { kind: "call" });
+  assert.deepEqual(decide(out("", "", 1), { answerContinuation: "off" }), { kind: "call" }, "a call is no answer");
+  assert.deepEqual(decide(out("", "", 1), { continued: 500, limit: null }), { kind: "call" });
+  assert.deepEqual(decide(out("", "", 1), { limit: 0 }), { kind: "stop", why: "calls" });
+  assert.deepEqual(decide(out("", "", 1), { continued: 2 }), { kind: "stop", why: "exhausted" });
+  assert.deepEqual(decide(out("Half")), { kind: "answer", mode: "message" });
+  assert.deepEqual(decide(out("", "t")), { kind: "thought" });
+});
+
+test("a cut call is told after the text before it, or after a line that stands in for the call", () => {
+  assert.deepEqual(continuationMessages({ kind: "call" }, out("Writing it.", "", 1)), [{ role: "assistant", text: "Writing it." }, { role: "user", text: CUT_CALL_TEXT }]);
+  assert.deepEqual(continuationMessages({ kind: "call" }, out(" ", "t", 1)), [{ role: "assistant", text: CUT_CALL_PROGRESS }, { role: "user", text: CUT_CALL_TEXT }]);
+});
+
+test("asking again leaves more room the first time in a step, and then only with a smaller prompt", () => {
+  assert.equal(leavesMoreRoom({ before: null, after: 900 }), true);
+  assert.equal(leavesMoreRoom({ before: 900, after: 899 }), true);
+  assert.equal(leavesMoreRoom({ before: 900, after: 900 }), false);
+});
+
+test("a cap that was only the window's room is the window's cut", () => {
+  assert.equal(cutByWindow({ usage: { inputTokens: 7000, outputTokens: 900 }, window: 8192, cap: 900, capIsRoom: true }), true);
+  assert.equal(cutByWindow({ usage: { inputTokens: 7000, outputTokens: 300 }, window: 8192, cap: 900, capIsRoom: true }), false);
+  assert.equal(cutByWindow({ usage: { inputTokens: 7292, outputTokens: 900 }, window: 8192, cap: 900 }), true, "both were reached");
 });
 
 test("a thought filled the window when the prompt and the reply reach it, and spent the cap when the reply reached the cap", () => {

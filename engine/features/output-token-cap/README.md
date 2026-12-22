@@ -27,7 +27,7 @@ Behaviors: `option-caps`, `model-limit-lower`, `no-limit-sends-none` (no limit, 
 
 ## How it works
 
-[`rule.mjs`](rule.mjs) computes the cap and estimates the room. [`plugin.mjs`](plugin.mjs) wraps `llm/stream` for requests without a purpose, reads the model's limits ([`models.mjs`](models.mjs)), and takes the room from the token-budget feature's `littlewhaleTokenBudget.reply` when it is mounted, else estimates it against the declared window with the plain estimator. It sets the request field `maxTokens`, which the gateway's request-fields transform writes over the adapter's value, in `max_tokens` or `max_completion_tokens`, whichever the adapter wrote; `null` removes it. It provides `littlewhaleOutputTokenCap.last(session)`, the cap of a session's latest request, which output-cut-recovery reads.
+[`rule.mjs`](rule.mjs) computes the cap and estimates the room. [`plugin.mjs`](plugin.mjs) wraps `llm/stream` for requests without a purpose, reads the model's limits ([`models.mjs`](models.mjs)), and takes the room from the token-budget feature's `littlewhaleTokenBudget.reply` when it is mounted, else estimates it against the declared window with the plain estimator. It sets the request field `maxTokens`, which the gateway's request-fields transform writes over the adapter's value, in `max_tokens` or `max_completion_tokens`, whichever the adapter wrote; `null` removes it. It provides `littlewhaleOutputTokenCap.last(session)`, the cap of a session's latest request, and `isRoom(session)`, whether that cap was only the room the prompt left, lower than any limit of the reply's own; output-cut-recovery reads both.
 
 ## What it took from which project
 

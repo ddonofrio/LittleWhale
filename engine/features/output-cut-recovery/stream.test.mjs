@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { joinAttempts, withoutReplay } from "./stream.mjs";
+import { after, joinAttempts, withoutReplay } from "./stream.mjs";
 
 async function* chunks(list) {
   for (const chunk of list) yield chunk;
@@ -36,6 +36,23 @@ test("a continuation's blocks follow the cut attempt's under new indexes, with t
   assert.deepEqual(joined.filter((chunk) => chunk.type === "text-delta").map((chunk) => [chunk.index, chunk.text]), [[1, "Half "], [2, "and the rest."]]);
   assert.deepEqual(joined.filter((chunk) => chunk.type === "usage"), [{ type: "usage", usage: { inputTokens: 10, outputTokens: 13 } }]);
   assert.deepEqual(joined.at(-1), { type: "finish", reason: { kind: "stop" } });
+});
+
+test("an attempt that goes on from an earlier text has it first, as a block of its own, and counts it", async () => {
+  let written;
+  const joined = await collect(joinAttempts(after("Half ", chunks(text(0, "and the rest.", "stop"))), (end) => {
+    written = end.output.text;
+    return null;
+  }));
+  assert.equal(written, "Half and the rest.");
+  assert.deepEqual(joined.filter((chunk) => chunk.type === "text-delta").map((chunk) => [chunk.index, chunk.text]), [[0, "Half "], [1, "and the rest."]]);
+  assert.deepEqual(await collect(after("", chunks(text(0, "All.")))), text(0, "All."));
+});
+
+test("a step can end with another finish than its attempt's", async () => {
+  const failed = { type: "finish", reason: { kind: "error", failure: { code: "X", message: "x" } } };
+  const joined = await collect(joinAttempts(chunks(text(0, "Half ")), () => ({ finish: failed })));
+  assert.deepEqual(joined.slice(-2), [{ type: "usage", usage: { inputTokens: 10, outputTokens: 5 } }, failed]);
 });
 
 test("calls are counted once per block", async () => {

@@ -123,7 +123,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 | Sampling | The sampling each request is sent with (see [model settings](providers-and-models.md#model-settings-sampling)) |
 | Reasoning | Whether models think by default, whether past thoughts are kept, the thinking budget |
 | Reply length | The most tokens one reply may take. With **No limit**, a server of your own is sent none and writes until the model ends; an online provider LittleWhale has a catalog of is sent the model's own limit |
-| Cut replies | Recovering a reply cut by its token limit |
+| Cut replies | Recovering a reply cut by its token limit. When the whole window filled up, the context is compacted and the model is asked again, whatever it was writing |
 | Empty and blocked replies | Asking again for an empty reply; handling filtered replies |
 | Structured output | Making the lead's answer a JSON object that fits a schema |
 | Model request retries | Retries, waits between them, and handing over to the agent's next model |

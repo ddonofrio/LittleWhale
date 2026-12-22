@@ -6,7 +6,7 @@
 // or the model's catalog declares. It provides `littlewhaleOutputTokenCap.last(session)`, the cap of a session's
 // latest request, for output-cut-recovery to tell a reply the cap cut from one the window cut.
 import { modelLimits } from "./models.mjs";
-import { capOf, estimatedRoom } from "./rule.mjs";
+import { capIsRoom, capOf, estimatedRoom } from "./rule.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-output-token-cap";
@@ -19,7 +19,7 @@ export const inject = ["littlewhale", "llm", "agents"];
  * @param {{ maxOutputTokens: number | null, models: Record<string, { contextWindow: number | null, maxOutput: number | null, catalog: boolean }> }} config
  */
 export function apply(ctx, config) {
-  /** The cap of each session's latest request, by session id. */
+  /** The cap of each session's latest request, and whether it is only the window's room, by session id. */
   const last = new Map();
   ctx.on("session/disposed", (session) => last.delete(String(session?.id)));
 
@@ -43,8 +43,9 @@ export function apply(ctx, config) {
       try {
         const { modelLimit, window, catalog } = await modelLimits(ctx.llm, config.models, options);
         const room = await roomOf(ctx.agents.get(options.sessionId), options, window);
-        const cap = capOf({ option: config.maxOutputTokens, modelLimit, catalog, room });
-        last.set(session, cap);
+        const input = { option: config.maxOutputTokens, modelLimit, catalog, room };
+        const cap = capOf(input);
+        last.set(session, { cap, isRoom: capIsRoom(input) });
         ctx.littlewhale.request(session, { maxTokens: cap });
       } catch (error) {
         process.stderr.write(`littlewhale-output-token-cap: could not cap a reply: ${error?.message ?? error}\n`);
@@ -59,6 +60,12 @@ export function apply(ctx, config) {
      * @param {string | number} session  a session id
      * @returns {number | null}
      */
-    last: (session) => last.get(String(session)) ?? null,
+    last: (session) => last.get(String(session))?.cap ?? null,
+    /**
+     * Whether that cap was only the room the prompt left in the window, lower than any limit of the reply's own.
+     * @param {string | number} session  a session id
+     * @returns {boolean}
+     */
+    isRoom: (session) => last.get(String(session))?.isRoom ?? false,
   });
 }
