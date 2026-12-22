@@ -322,6 +322,7 @@
     },
     "risk-classifier": {},
     "approval-flow": {
+      "approvalsDecidedBy": "agents",
       "approvalChoices": [
         "once",
         "always",
@@ -347,6 +348,7 @@
     "shell-command-policy": {
       "commandBlocklist": "when-unisolated",
       "blockedCommands": [
+        "rm",
         "dd",
         "chmod",
         "chown",

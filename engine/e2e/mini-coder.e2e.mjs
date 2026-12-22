@@ -3,7 +3,8 @@
 // file, each agent has a planner that gives it its tasks and holds an answer that comes too early, what nobody but the
 // user can settle waits for the final answer, every collaborator starts from its brief alone, the checker sees and works the page in the engine's browser
 // in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
-// past any number of launches, with no limit on a reply or a thought. The script plays the models, so these tests say
+// past any number of launches, with no limit on a reply or a thought, and a call that needs approval is decided by the
+// lead, never by a person. The script plays the models, so these tests say
 // what the catalog's items allow and show, not how well a model follows them.
 // The browser test needs a Chrome or Chromium of this machine: without one it is skipped and says so.
 import assert from "node:assert/strict";
@@ -50,7 +51,7 @@ const planners = (script = {}) => {
 };
 
 /** Open Mini Coder's harness as it ships, on models that take images, with a script by agent id, and one for planners. */
-const open = (t, script, plannerScript) =>
+const open = (t, script, plannerScript, spec = {}) =>
   harness(t, {
     routes: planners(plannerScript),
     features: "all",
@@ -61,6 +62,7 @@ const open = (t, script, plannerScript) =>
     agentOptions: shipped.agentOptions,
     client: { questions: true, approvals: true, shows: ["file", "html", "chart"] },
     script,
+    ...spec,
   });
 
 /** A small page a person works with a button and a key, whose picture is on a canvas. */
@@ -224,6 +226,24 @@ test("Mini Coder tries a project that needs its own server: a checker starts it,
   assert.match(found, /Not started/);
   assert.match(clicked, /Count 0/);
   assert.deepEqual(h.eventsOf("interaction"), []);
+});
+
+test("a deletion a collaborator needs is decided by Mini Coder from the brief it gave, and nobody is asked", { skip: hostBackend() ? false : "it needs an OS sandbox: without one Mini Coder's agents run no command" }, async (t) => {
+  const rm = (command) => call("bash", { description: "Delete the old log", command });
+  const h = await open(t, {
+    [LEAD]: [launch("mini-builder", "Goal: remove the old log, old.log."), call("allow_call", { why: "It is the log I named." }), call("refuse_call", { why: "Leave the notes; answer." }), say("The log is gone.")],
+    [BUILDER]: [rm("rm old.log"), rm("rm notes.txt"), say("Changed: old.log, deleted")],
+  }, {}, { files: { "old.log": "x", "notes.txt": "keep" } });
+  const answer = await h.send("Remove the old log.");
+  assert.equal(answer.text, "The log is gone.");
+  const files = await h.files();
+  assert.deepEqual([files["old.log"], files["notes.txt"]], [undefined, "keep"]);
+  assert.deepEqual(h.eventsOf("interaction"), [], "nobody was asked");
+  const question = everything(h.requests(LEAD).find((request) => toolNames(request).includes("allow_call")));
+  assert.match(question, /Goal: remove the old log, old\.log\.[\s\S]*command: rm old\.log[\s\S]*bash wants to delete old\.log\./);
+  assert.match(toolResults(ownRequests(h, BUILDER)[2]).at(-1).text, /the agent that launched you refused it\. It says: Leave the notes; answer\.$/);
+  const told = h.eventsOf("notice").filter((event) => event.feature === "approval-flow").map((event) => event.text);
+  assert.deepEqual(told.map((text) => /^\S+ (allowed|refused) a call of mini-builder-1 that needs approval: bash /.exec(text)?.[1]), ["allowed", "refused"], "and the journal says what was decided");
 });
 
 test("a file a collaborator presents reaches the client as the lead's does", async (t) => {

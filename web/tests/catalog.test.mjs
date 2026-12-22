@@ -123,12 +123,13 @@ const OWN_CHANGES = {
     "stream-timeouts.stallTimeout",
     "memory.memoryMode",
     "swarm-shared-state.memoryNotices",
-    // Nothing asks a person during the work: it runs unattended for hours, under the OS sandbox.
+    // Nothing asks a person during the work: it runs unattended for hours, under the OS sandbox. What still needs
+    // approval is decided by the agent that launched the one that asks.
+    "approval-flow.approvalsDecidedBy",
     "permission-modes.permissionMode",
     "permission-rules.sensitivePaths",
     "browser-agent-policy.browserPermissions",
     "browser-agent-policy.browserHistory",
-    "shell-command-policy.blockedCommands",
     // Its commands reach the servers the project runs on this computer.
     "network-egress.shellNetwork",
     "smart-planner.smartPlanner",

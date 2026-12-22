@@ -112,7 +112,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | [`permission-rules/`](permission-rules/README.md) | Permission rules | Rules that let a tool call run, ask about it, or refuse it, by what it names; sensitive and protected paths. |
 | [`environment/`](environment/README.md) | Environment | The folder the agents work in, and what happens when a tool call reaches outside it. |
 | [`risk-classifier/`](risk-classifier/README.md) | Risk classifier | Which tool calls are risky enough to ask about when the permission mode lets ordinary work run. |
-| [`approval-flow/`](approval-flow/README.md) | Approvals | How the user is asked about a tool call: the answers offered, how long an approval lasts and waits, and what happens when nobody can answer. |
+| [`approval-flow/`](approval-flow/README.md) | Approvals | Who decides a tool call that needs approval, and how the user is asked: the answers offered, how long an approval lasts and waits, and what happens when nobody can answer. |
 
 ### Safety
 

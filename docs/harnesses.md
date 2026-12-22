@@ -188,7 +188,7 @@ The message an agent is working on is kept: your newest message for the agent yo
 | Permission rules | Rules that allow, ask about, or refuse a tool call by what it names; sensitive and protected paths. A rule for a tool alias names the permission of the tool the alias runs, with a pattern of what that call names; a rule that names the alias itself is refused when the run starts |
 | Environment | What happens when a tool call reaches outside the run's folder |
 | Risk classifier | Which calls are risky enough to ask about in the Automatic mode |
-| Approvals | The answers offered when you are asked, how long "always" lasts, how long an approval waits, and what happens with nobody to answer |
+| Approvals | Who approves a call that needs approval (below), the answers offered when you are asked, how long "always" lasts, how long an approval waits, and what happens with nobody to answer |
 
 Permission modes:
 
@@ -202,6 +202,8 @@ Permission modes:
 | **Full access** | Allows everything |
 
 In every mode, the environment feature decides first: writes outside the run's folder are refused or asked about. The mode can differ per agent, and you can change it for a live agent from the run's properties if the harness allows it.
+
+**Who approves** is **The user** in every preset: the call waits for your answer. For work with nobody there, choose **The agents themselves**, and you are never asked: the agent that launched a subagent allows or refuses its call, with one request to its model, and a lead agent's own call runs at once. The other options of **Approvals** then do nothing. The journal says each decision and why, and the trace keeps it. What a rule refuses is still refused. A lead then does whatever it would have asked about, so keep the OS sandbox on. Questions an agent asks you on purpose still wait for you: turn off **Questions to the user** as well. [Mini Coder](mini-coder.md) is the one predefined harness that works this way.
 
 ### Safety
 

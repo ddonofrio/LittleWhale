@@ -349,6 +349,7 @@
     },
     "risk-classifier": {},
     "approval-flow": {
+      "approvalsDecidedBy": "user",
       "approvalChoices": [
         "once",
         "always",

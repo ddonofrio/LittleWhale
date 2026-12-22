@@ -91,7 +91,9 @@ function entryOf(event, results) {
     case "compaction/prune":
       return { kind: "note", text: "Old tool results pruned" };
     case "plugin:littlewhale/smart-planner":
-      // What an agent's planner and the harness's rules did about it, in the words the engine wrote (Smart Planner).
+    case "plugin:littlewhale/approval-flow":
+      // What an agent's planner and the harness's rules did about it (Smart Planner), and how the agents decided a call
+      // that needed approval, in the words the engine wrote.
       return data.text ? { kind: "note", text: data.text } : null;
     default:
       return null;

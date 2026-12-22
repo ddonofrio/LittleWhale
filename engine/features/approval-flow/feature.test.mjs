@@ -22,3 +22,11 @@ test("compile mounts the plugin with the options, each agent's rejectEndsTurn, a
     },
   }]);
 });
+
+test("when the agents decide, compile gives the plugin that and the models' declared limits", () => {
+  const definition = { agents: [{ id: "lead", models: [{ providerId: "p", modelId: "m", contextWindow: 32000 }] }] };
+  const options = { approvalChoices: ["once"], approvalsDecidedBy: "agents" };
+  const { config } = feature.compile({ definition, options, optionsFor: () => options, paths: { environment: "/work/env", node: "/home/nodes/n1" }, routes: { p: "lw-p" } }).root[0];
+  assert.equal(config.approvalsDecidedBy, "agents");
+  assert.deepEqual(config.models, { "lw-p\nm": { contextWindow: 32000, maxOutput: null, catalog: false } });
+});

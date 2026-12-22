@@ -170,7 +170,7 @@ An approval asks whether one tool call may run. Its fields:
 | `feedback` | Whether a rejection may carry `feedback`, a sentence the model reads |
 | `expiresAt` | When it expires unanswered, as an ISO time; `null` for never |
 
-The answer is `{ choice, feedback?, lasts? }`: `choice` one of `choices`; `feedback` with `reject` when offered; `lasts` with `always`, to keep it for another of the four times. An answer the approval does not offer, or a second answer, is refused with `INVALID_REQUEST`. The approval-flow feature chooses the answers offered, how long they last, and when the approval expires; without it, an approval offers `once` and `reject`, with no feedback, and never expires. A client that does not answer approvals gets none: the call is refused, and the model is told nobody can approve it, unless the feature lets it run.
+The answer is `{ choice, feedback?, lasts? }`: `choice` one of `choices`; `feedback` with `reject` when offered; `lasts` with `always`, to keep it for another of the four times. An answer the approval does not offer, or a second answer, is refused with `INVALID_REQUEST`. The approval-flow feature chooses the answers offered, how long they last, and when the approval expires; without it, an approval offers `once` and `reject`, with no feedback, and never expires. With its `approvalsDecidedBy` at `agents`, no approval comes to any client: the agents decide, and each decision is a `notice`. A client that does not answer approvals gets none: the call is refused, and the model is told nobody can approve it, unless the feature lets it run.
 
 ## Commands
 

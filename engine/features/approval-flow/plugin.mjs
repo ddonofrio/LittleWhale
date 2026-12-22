@@ -1,8 +1,10 @@
 // The approval-flow feature's Cordis plugin, at the root of a node. It answers every approval DeepSeek Harness's
 // approval service is asked for (`approval/request`, first in the waterfall), whichever rule asked: it lets through
-// a call a saved approval covers, refuses a subagent's when subagents may not ask, and otherwise asks the host over
-// the bridge (`approval`), which turns the request into an interaction and answers with the client's choice, or
-// says it expired or that no client can answer. An "always" answer saves what the asking rule offered for as long as
+// a call a saved approval covers. When the agents decide their own approvals, nobody else is asked: a subagent's call
+// is put to the agent that launched it (parent.mjs), and a lead agent's own runs at once, each recorded and told in
+// a notice. Otherwise it refuses a subagent's when subagents may not ask, and asks the host over the bridge
+// (`approval`), which turns the request into an interaction and answers with the client's choice, or says it expired
+// or that no client can answer. An "always" answer saves what the asking rule offered for as long as
 // the answer says (store.mjs); a rejection may reject the other approvals waiting in the agent's tree; a plain rejection in a
 // root agent may end its turn at the next step. On `tools/post-execute` it gives a call that was not allowed the
 // text the model reads (rules.mjs). It provides the `littlewhaleApprovals` service, through which the rules that ask
@@ -12,20 +14,27 @@
 import { randomUUID } from "node:crypto";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
+import { askedText, isAsking } from "../smart-planner/chat.mjs";
+import { requestsText } from "../smart-planner/planner-texts.mjs";
+import { createAsker } from "./parent.mjs";
+import { BRIEF_CHARS, decisionLine, refusedText, UNREACHED_TEXT } from "./parent-question.mjs";
 import { covers, offeredChoices, outcomeOf, REJECTED_TEXT, savedRules, SUBAGENT_TEXT } from "./rules.mjs";
 import { openStore } from "./store.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-approval-flow";
 
-/** The bridge, and the presets, to know whose call it is. */
-export const inject = ["littlewhale", "agentPresets"];
+/** The bridge; the presets, to know whose call it is; the live agents and the model runtime, to ask one of them. */
+export const inject = ["littlewhale", "agentPresets", "agents", "llm"];
 
 /** The record type of this feature's entries in a session log. */
 export const RECORD = "plugin:littlewhale/approval-flow";
 
 /** The `info.name` DeepSeek Harness gives a call refused at approval. */
 const APPROVAL_ERROR_NAME = "ApprovalError";
+
+/** The `info.code` of a call whose approval was refused. */
+const APPROVAL_REJECTED = "APPROVAL_REJECTED";
 
 /**
  * Whether an ask is the one a call was allowed for: the same permission and what it names when a rule described
@@ -47,13 +56,24 @@ const ALLOWED = { outcome: "allowed-once", text: null, saves: "none", plainRejec
  * @param {import("@deepseek-ai/cordis").Context} ctx
  * @param {{ choices: string[], alwaysScope: string, parkSeconds: number | null, noAnswererBehavior: string, rejectEndsTurn: boolean,
  *   rejectCancelsPending: boolean, subagentApprovals: string, agents: Record<string, { agentId: string, rejectEndsTurn: boolean }>,
- *   files: { environment: string, engine: string } }} config
+ *   files: { environment: string, engine: string }, approvalsDecidedBy?: "agents", models?: object, answerMs?: number }} config
+ *   the last three when the agents decide: that they do, and what parent.mjs takes
  */
 export async function apply(ctx, config) {
   const { appendPluginRecord } = await importDsh("core/session/lib/index.js");
   const bridge = ctx.littlewhale;
   const store = await openStore(config.files);
   const options = { alwaysScope: config.alwaysScope, noAnswererBehavior: config.noAnswererBehavior, rejectCancelsPending: config.rejectCancelsPending };
+
+  /** Whether the agents decide: a subagent's call its launcher, a lead's own nobody. */
+  const byAgents = config.approvalsDecidedBy === "agents";
+  const askParent = byAgents ? await createAsker(ctx, { models: config.models, answerMs: config.answerMs }) : null;
+  /** What each live subagent was asked, by session, in order: its context may be cut meanwhile. */
+  const briefs = new Map();
+  /** The arguments of each call on its way, by call id: an approval request names the call, not what it does. */
+  const calls = new Map();
+  /** Calls the agent that launched the subagent did not allow: their text replaces whatever the tool made of it. */
+  const refusedByParent = new Set();
 
   /** What the asking rule said about each call, by call id, until its approval is asked. */
   const described = new Map();
@@ -106,6 +126,8 @@ export async function apply(ctx, config) {
   });
   ctx.on("agent/disposed", ({ agent }) => {
     const id = String(agent.session?.id ?? agent.id);
+    briefs.delete(id);
+    for (const [callId, call] of calls) if (call.session === id) calls.delete(callId);
     store.dropSession(id);
     rest.delete(id);
     ending.delete(id);
@@ -113,6 +135,70 @@ export async function apply(ctx, config) {
       for (const [callId, grant] of table) if (grant.session === id) table.delete(callId);
     }
   });
+
+  const nameOf = (agent) => (agent && (ctx.get("littlewhaleAgents")?.instanceOf(agent)?.name ?? agentOf(agent)?.agentId)) || "an agent";
+
+  if (byAgents) {
+    const keep = (session, message) => {
+      const asked = briefs.get(session);
+      const text = isAsking(message) ? askedText(message) : "";
+      if (text && !asked.includes(text)) asked.push(text);
+    };
+    ctx.on("agent/created", ({ agent }) => {
+      if (!agent.session.header?.parentSession) return;
+      const id = String(agent.session.id);
+      briefs.set(id, []);
+      for (const message of agent.session.deriveMessages()) keep(id, message);
+    });
+    ctx.on("session/event", (session, event) => {
+      if (event?.type === "user/message" && briefs.has(String(session.id))) keep(String(session.id), session.deriveEventMessage(event));
+    });
+    ctx.on(
+      "tools/pre-execute",
+      (exec, next) => {
+        if (exec.agent) calls.set(String(exec.callId), { session: String(exec.agent.session.id), args: exec.arguments ?? {} });
+        return next();
+      },
+      { prepend: true },
+    );
+  }
+
+  /**
+   * Decide an approval among the agents: the one that launched the asking one judges, and a lead's own call runs.
+   * @param {object} req  the approval request
+   * @param {string | null} parent  the session of the agent that launched the asking one
+   * @returns {Promise<{ outcome: string, text: string | null }>}
+   */
+  async function decideAmongAgents(req, parent) {
+    const { agent, toolName: tool } = req;
+    const callId = req.callId === undefined ? null : String(req.callId);
+    const args = calls.get(callId)?.args ?? null;
+    const asker = nameOf(agent);
+    const launcher = parent && ctx.agents.get(parent);
+    const by = parent && (launcher ? nameOf(launcher) : "the agent that launched it");
+    const tell = ({ outcome, why, requests = 0 }) => {
+      const text = decisionLine({ asker, tool, args, by, outcome, why });
+      record(agent, { kind: "decision", call: callId, tool, reason: req.reason ?? null, asker, by, outcome, why, requests, text });
+      bridge.emit("notice", { level: outcome === "unreached" ? "warn" : "info", feature: "approval-flow", text });
+    };
+    if (!parent) {
+      tell({ outcome: "allowed", why: "" });
+      return { outcome: "allowed-once", text: null };
+    }
+    const brief = requestsText(briefs.get(String(agent.session.id)) ?? [], BRIEF_CHARS);
+    const answer = await askParent({ parent: launcher, agent, child: asker, brief, tool, args, reason: req.reason ?? null, signal: req.signal });
+    if (answer.error === null && answer.allowed) {
+      tell({ outcome: "allowed", ...answer });
+      return { outcome: "allowed-once", text: null };
+    }
+    if (callId) refusedByParent.add(callId);
+    if (answer.error === null) {
+      tell({ outcome: "refused", ...answer });
+      return { outcome: "rejected", text: refusedText(answer.why) };
+    }
+    tell({ outcome: "unreached", why: answer.error, requests: answer.requests });
+    return { outcome: "rejected", text: UNREACHED_TEXT };
+  }
 
   ctx.on(
     "approval/request",
@@ -135,9 +221,18 @@ export async function apply(ctx, config) {
       const onBehalf = callId ? passed.get(callId) : undefined;
       if (onBehalf) passed.delete(callId);
       if (onBehalf && sameAsk(onBehalf, meta, reason)) return "allowed-once";
-      if (parent && config.subagentApprovals === "reject") return finish({ ...ALLOWED, outcome: "rejected", text: SUBAGENT_TEXT });
+      if (parent && !byAgents && config.subagentApprovals === "reject") return finish({ ...ALLOWED, outcome: "rejected", text: SUBAGENT_TEXT });
       if (rest.has(session)) return "allowed-once";
       if (meta && covers(store.rulesFor(session), meta.permission, meta.patterns)) return "allowed-once";
+
+      if (byAgents) {
+        try {
+          return finish({ ...ALLOWED, ...(await decideAmongAgents(req, parent)) });
+        } catch (error) {
+          if (!req.signal?.aborted) throw error;
+          return finish({ ...ALLOWED, outcome: "cancelled" });
+        }
+      }
 
       const { choices, feedback } = offeredChoices(config.choices, meta);
       const key = randomUUID();
@@ -193,9 +288,9 @@ export async function apply(ctx, config) {
   );
 
   // DeepSeek Harness pins a subagent's approval policy to "never" at delegation, so its asks are rejected without
-  // reaching an answerer. Forwarding them sets the child's policy back to "ask" as it is created.
+  // reaching an answerer. Whoever answers them, the child's policy is set back to "ask" as it is created.
   ctx.on("agent/created", ({ agent }) => {
-    if (config.subagentApprovals !== "forward" || !agent.session.header?.parentSession) return;
+    if ((!byAgents && config.subagentApprovals !== "forward") || !agent.session.header?.parentSession) return;
     try {
       agent.session.append("approval/policy", { policy: "ask" });
     } catch (error) {
@@ -215,10 +310,14 @@ export async function apply(ctx, config) {
     const callId = String(exec.callId);
     granted.delete(callId);
     passed.delete(callId);
-    const refusedChild = config.subagentApprovals === "reject" && exec.agent?.session?.header?.parentSession ? SUBAGENT_TEXT : undefined;
+    calls.delete(callId);
+    const byParent = refusedByParent.delete(callId);
+    const refusedChild = !byAgents && config.subagentApprovals === "reject" && exec.agent?.session?.header?.parentSession ? SUBAGENT_TEXT : undefined;
     const text = texts.get(callId) ?? refusedChild;
     if (text === undefined) return decision;
     texts.delete(callId);
+    // A tool that asks from its own body says in its own words that the user declined: the one that decided has said why.
+    if (byParent) return { kind: "block", feedback: [{ type: "text", text }], info: result?.error?.info?.name === APPROVAL_ERROR_NAME ? result.error.info : { name: APPROVAL_ERROR_NAME, code: APPROVAL_REJECTED } };
     if (result?.error?.info?.name !== APPROVAL_ERROR_NAME) return decision;
     return { kind: "block", feedback: [{ type: "text", text }], info: result.error.info };
   });

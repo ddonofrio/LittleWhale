@@ -52,3 +52,14 @@ test("what an agent's planner did is a note where it happened, and its bookkeepi
   ];
   assert.deepEqual(traceTree(events, "root")[0].turns[0].steps[0].entries, [{ kind: "note", text: "Planner of lead, review 1: goal: g." }]);
 });
+
+test("a call the agents decided among themselves is a note where it happened, and the user's own answers show none", () => {
+  const type = "plugin:littlewhale/approval-flow";
+  const events = [
+    event("child", "turn/start", { turn: 1 }),
+    event("child", "step/start", { turn: 1, step: 1 }),
+    event("child", type, { kind: "answer", tool: "bash", choice: "once" }),
+    event("child", type, { kind: "decision", outcome: "allowed", text: "lead allowed a call of coder-1." }),
+  ];
+  assert.deepEqual(traceTree(events, "child")[0].turns[0].steps[0].entries, [{ kind: "note", text: "lead allowed a call of coder-1." }]);
+});

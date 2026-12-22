@@ -102,7 +102,7 @@ The pull request tools need `git` and a run environment that is a git repository
 
 ## An agent keeps asking for approval
 
-The harness's permissions decide what is asked. Answer **Always allow** with a longer scope, change the agent's permission mode from **While it runs** in the run's properties, or change the **Permission mode** and **Permission rules** options of the harness. Writes outside the run's environment folder are refused or asked about in every mode: point the environment at the right folder instead.
+The harness's permissions decide what is asked. Answer **Always allow** with a longer scope, change the agent's permission mode from **While it runs** in the run's properties, or change the **Permission mode** and **Permission rules** options of the harness. For work with nobody there, **Approvals** → **Who approves** can leave it to [the agents themselves](harnesses.md#permissions). Writes outside the run's environment folder are refused or asked about in every mode: point the environment at the right folder instead.
 
 ## A small model loops, stalls, or writes tool calls as text
 

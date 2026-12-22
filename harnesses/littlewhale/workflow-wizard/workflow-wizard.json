@@ -51,7 +51,7 @@
     "permission-rules": {"permissionRules": [{"permission": "*", "pattern": "*", "action": "allow"}], "sensitivePaths": [], "protectedPaths": [], "ignoreFiles": []},
     "environment": {"outside": "allow-reads"},
     "risk-classifier": {},
-    "approval-flow": {"approvalChoices": ["once", "reject"], "alwaysScope": "once", "approvalParkSeconds": null, "noAnswererBehavior": "reject", "rejectEndsTurn": false, "rejectCancelsPending": false, "subagentApprovals": "forward"},
+    "approval-flow": {"approvalsDecidedBy": "user", "approvalChoices": ["once", "reject"], "alwaysScope": "once", "approvalParkSeconds": null, "noAnswererBehavior": "reject", "rejectEndsTurn": false, "rejectCancelsPending": false, "subagentApprovals": "forward"},
     "agent-definition": {"agentMode": "all", "startAgents": "first"},
     "subagents": {"maxDepth": 1, "parallelScope": "tree", "childContext": "model-chooses", "subagentResult": "background", "childModelChoice": "agent", "subagentModel": "", "childDeniedTools": ["ask_user_question"], "resumeChild": true},
     "agent-messaging": {"notifyParentOfUserSteer": false},

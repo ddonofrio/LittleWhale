@@ -16,7 +16,7 @@ What it can do, by the groups a client shows its features in ([docs/options.md](
 | [Model](docs/options.md#model) | 11 | 33 | Sampling, Reasoning, Reply length, Cut replies, Empty and blocked replies, Structured output, Model request retries, Answer time-outs, Offline wait, Provider connections, Auxiliary model |
 | [Context](docs/options.md#context) | 17 | 56 | Token budget, Compaction triggers, Compaction strategy, Summary compaction, Rolling drop, Checkpoint reset, Verbatim tail, Instruction pins, Tool result limits, Tool result pruning, Tool argument receipts, Compaction limits and refusals, Continue after compaction, Conversation archive, Images in context, Attachments in context, Knowledge injection |
 | [Prompt](docs/options.md#prompt) | 11 | 42 | System prompt, Environment context, Date and time, Project instructions, Tool guidance, Tool texts, Skills and commands, Memory, Conversation reminders, Reminders, Untrusted content |
-| [Permissions](docs/options.md#permissions) | 5 | 14 | Permission mode, Permission rules, Environment, Risk classifier, Approvals |
+| [Permissions](docs/options.md#permissions) | 5 | 15 | Permission mode, Permission rules, Environment, Risk classifier, Approvals |
 | [Safety](docs/options.md#safety) | 6 | 24 | OS sandbox, Shell command policy, Process environment, Network egress, Secret redaction, Read before edit |
 | [Files](docs/options.md#files) | 4 | 13 | File history and revert, Edit feedback, Lifecycle hooks, Project folder |
 | [Agents](docs/options.md#agents) | 8 | 26 | Agents, Subagents, Messages between agents, Shared memory, Questions to the user, Todo list, Plan mode, Goals |

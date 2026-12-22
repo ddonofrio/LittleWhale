@@ -704,10 +704,11 @@ This feature has no option.
 
 ### Approvals (`approval-flow`)
 
-How the user is asked about a tool call: the answers offered, how long an approval lasts and waits, and what happens when nobody can answer. [README](../features/approval-flow/README.md)
+Who decides a tool call that needs approval, and how the user is asked: the answers offered, how long an approval lasts and waits, and what happens when nobody can answer. [README](../features/approval-flow/README.md)
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
+| Who approves | `approvalsDecidedBy` | select: `user` (The user), `agents` (The agents themselves) |  | `user` | `user` | `user` | `user` |
 | Answers offered | `approvalChoices` | list of text, at most 5 items |  | `once`, `always`, `reject`, `reject-with-feedback` | `once`, `reject` | `once`, `always`, `reject`, `reject-with-feedback` | `once`, `reject`, `allow-rest-full` |
 | How long "always" lasts | `alwaysScope` | select: `once` (Once), `turn` (This turn), `environment` (This folder), `engine` (Everywhere) |  | `environment` | `once` | `engine` | `once` |
 | Approval waits (seconds) | `approvalParkSeconds` | number: 10 to 3600, or no limit |  | 300 | no limit | no limit | 3600 |

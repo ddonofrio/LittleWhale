@@ -163,6 +163,8 @@ An **approval** says which agent asks, which tool, on what (paths, addresses, or
 | **Allow the rest of the turn** | Runs every call until the turn ends |
 | **Reject** | Refuses the call, with a line of feedback the agent reads when the harness takes one |
 
+A harness whose [**Who approves**](harnesses.md#permissions) is the agents themselves never asks you: the journal says what they allowed and refused.
+
 **Questions** show their options, a box for an answer in your own words, **Send**, and **Dismiss**.
 
 Afterwards the journal says what became of each: allowed (and for how long), rejected (with the feedback), answered, expired without an answer in time, or cancelled.
