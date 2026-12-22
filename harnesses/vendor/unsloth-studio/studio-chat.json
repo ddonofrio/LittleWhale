@@ -363,6 +363,7 @@
     "os-sandbox": {
       "sandbox": "os-preferred",
       "sandboxReadScope": "environment-and-system",
+      "sandboxReadFolders": [],
       "gitReadOnly": false,
       "gitWorktreeCommits": false,
       "outsideHardLinks": "refuse",

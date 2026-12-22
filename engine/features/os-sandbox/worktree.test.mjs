@@ -124,6 +124,6 @@ test("gitWorktreeCommits is a per-agent toggle, off in every preset, and compile
   assert.equal(option.perAgent, true);
   assert.deepEqual(option.presets, { littlewhale: false, deepseek: false, kilo: false, unsloth: false });
   const definition = { agents: [{ id: "lead", tools: ["bash"] }] };
-  const out = feature.compile({ definition, optionsFor: () => ({ sandbox: "os-required", sandboxReadScope: "all", gitReadOnly: false, gitWorktreeCommits: true, outsideHardLinks: "notice", escalation: "off" }), paths: { environment: "/w" }, families: [] });
+  const out = feature.compile({ definition, optionsFor: () => ({ sandbox: "os-required", sandboxReadScope: "all", gitReadOnly: false, gitWorktreeCommits: true, outsideHardLinks: "notice", escalation: "off" }), paths: { environment: "/w", swarmMemory: "/home/swarm-memory" }, families: [] });
   assert.equal(out.root[0].config.agents["lw-lead"].gitWorktreeCommits, true);
 });

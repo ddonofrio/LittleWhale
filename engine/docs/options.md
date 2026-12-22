@@ -2,7 +2,7 @@
 
 # Options
 
-The harness has 88 features with 292 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
+The harness has 88 features with 293 options. Each feature is one behavior of the harness; its options are what a definition sets under `options["<feature id>"]` ([concepts.md](concepts.md#options)), and those marked per agent may also differ by agent under `agentOptions`. A value a definition leaves out takes its preset's value. This page lists them as `engine.options()` gives them ([api.md](api.md#createengineoptions)); each feature's README explains them.
 
 | Preset | What it is |
 |---|---|
@@ -725,6 +725,7 @@ The OS sandbox shell commands run under: what they may read and write, the .git 
 |---|---|---|---|---|---|---|---|
 | Sandbox level | `sandbox` | select: `off` (Off), `software` (Software only), `os-preferred` (OS, when available), `os-required` (OS, required) | yes | `os-required` | `os-required` | `off` | `os-preferred` |
 | What commands may read | `sandboxReadScope` | select: `all` (Everything), `environment-and-system` (Environment and system) | yes | `environment-and-system` | `all` | `all` | `environment-and-system` |
+| More folders commands may read | `sandboxReadFolders` | list of text, at most 64 items |  | none | none | none | none |
 | .git read-only | `gitReadOnly` | toggle: on or off | yes | off | off | on | off |
 | Commits from a git worktree | `gitWorktreeCommits` | toggle: on or off | yes | off | off | off | off |
 | Files linked from outside | `outsideHardLinks` | select: `ignore` (Ignore), `notice` (Tell the user once), `refuse` (Refuse) | yes | `notice` | `ignore` | `ignore` | `refuse` |

@@ -5,6 +5,7 @@
 // and gateway.mjs takes the escalation parameters out of the tool schemas of an agent whose escalation is off.
 import { declaredTools } from "../environment/feature.mjs";
 import { presetIdOf } from "../provider-connections/agent-models.mjs";
+import { homeOf } from "../skills/config.mjs";
 import { escalationTransform } from "./gateway.mjs";
 import { ESCALATIONS, LEVELS, READ_SCOPES } from "./rule.mjs";
 
@@ -39,14 +40,25 @@ export default {
       kind: "select",
       perAgent: true,
       label: "What commands may read",
-      help: "Under OS isolation: everything, or only the environment folder and the system's own folders (not the homes, other volumes, or other temporary folders).",
+      help: "Under OS isolation: everything, or only the environment folder, the system's own folders, and the tools on your PATH wherever they are installed (not the rest of the homes, other volumes, or other temporary folders).",
       choices: [
         { id: "all", label: "Everything", help: "Commands may read any file the user can." },
-        { id: "environment-and-system", label: "Environment and system", help: "Commands read the environment folder and system folders only." },
+        { id: "environment-and-system", label: "Environment and system", help: "Commands read the environment folder, the system folders, and the programs on your PATH with the installations they belong to. Your own files stay closed." },
       ],
       presets: { littlewhale: "environment-and-system", deepseek: "all", kilo: "all", unsloth: "environment-and-system" },
       from: { deepseek: "workspace-write: reads anywhere", kilo: "sandbox: reads anywhere", unsloth: "Seatbelt and bubblewrap: system roots and the workdir" },
       when: { option: "sandbox", is: ["os-preferred", "os-required"] },
+    },
+    {
+      id: "sandboxReadFolders",
+      kind: "list",
+      maxItems: 64,
+      maxLength: 1024,
+      label: "More folders commands may read",
+      help: "Folders outside the environment that commands may read with everything in them, one per line: absolute, or from ~ (your home). For a tool that keeps files away from its program, such as ~/.rustup or ~/.pyenv. Do not list a folder that holds keys or passwords.",
+      presets: { littlewhale: [], deepseek: [], kilo: [], unsloth: [] },
+      from: { unsloth: "per-launch approved read paths" },
+      when: { option: "sandboxReadScope", is: ["environment-and-system"] },
     },
     {
       id: "gitReadOnly",
@@ -100,6 +112,7 @@ export default {
     { id: "required-unavailable", text: "Under os-required on a host without a backend, a shell call returns SANDBOX_UNAVAILABLE and nothing runs.", on: "scripted" },
     { id: "preferred-fallback", text: "Under os-preferred without a backend, the command runs, its result carries the fallback note, and the launch record says software.", on: "scripted" },
     { id: "read-scope", text: "Under environment-and-system, reading a file outside the environment and the system folders fails, and ls /usr/bin succeeds.", on: "scripted" },
+    { id: "user-tools", text: "Under environment-and-system, a command runs a tool installed in the user's home and found through the PATH, with the files its installation holds, while the rest of that home cannot be read, a folder on the PATH that is not a tool's included.", on: "scripted" },
     { id: "writes-inside-only", text: "At any OS level, touch /tmp/x fails, touch x succeeds, and TMPDIR is inside the environment.", on: "scripted" },
     { id: "runtime-folder", text: "Under os-required, XDG_RUNTIME_DIR names a short private folder outside the environment in which a command can create and connect to a Unix socket, while /tmp itself stays unwritable.", on: "scripted" },
     { id: "git-read-only", text: "With gitReadOnly, git commit fails with a permission error; with escalation ask, a git commit asks first and runs when approved.", on: "scripted" },
@@ -112,18 +125,18 @@ export default {
   ],
   /**
    * The launcher row, the platform sandbox row turned off, and the escalation transform.
-   * @param {{ definition: { agents: { id: string, tools: string[] }[] }, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string }, families?: object[] }} input
+   * @param {{ definition: { agents: { id: string, tools: string[] }[] }, optionsFor: (agent: object) => Record<string, any>, paths: { environment: string, swarmMemory: string }, families?: object[] }} input
    */
   compile({ definition, optionsFor, paths, families = [] }) {
     const agents = Object.fromEntries(
       definition.agents.map((agent) => {
         const own = optionsFor(agent);
-        return [presetIdOf(agent.id), { sandbox: own.sandbox, sandboxReadScope: own.sandboxReadScope, gitReadOnly: own.gitReadOnly, gitWorktreeCommits: own.gitWorktreeCommits, outsideHardLinks: own.outsideHardLinks, escalation: own.escalation }];
+        return [presetIdOf(agent.id), { sandbox: own.sandbox, sandboxReadScope: own.sandboxReadScope, sandboxReadFolders: own.sandboxReadFolders, gitReadOnly: own.gitReadOnly, gitWorktreeCommits: own.gitWorktreeCommits, outsideHardLinks: own.outsideHardLinks, escalation: own.escalation }];
       }),
     );
     return {
       patch: [{ id: "sandbox", disabled: true }],
-      root: [{ id: "littlewhale-os-sandbox", name: PLUGIN, config: { environment: paths.environment, agents, fallback: presetIdOf(definition.agents[0].id), tools: declaredTools(definition, families) } }],
+      root: [{ id: "littlewhale-os-sandbox", name: PLUGIN, config: { environment: paths.environment, engineHome: homeOf(paths), agents, fallback: presetIdOf(definition.agents[0].id), tools: declaredTools(definition, families) } }],
       gateway: [escalationTransform],
     };
   },

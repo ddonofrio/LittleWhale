@@ -3,7 +3,9 @@
 // here: in the environment the process-environment feature builds, with its resource limits, under the backend's
 // profile for the agent's level, read scope, `.git`, and the network the network-egress feature gives it. At the
 // first launch it makes the environment's runtime folder (runtime-folder.mjs), which XDG_RUNTIME_DIR names to every
-// launch and the profile lets a confined one write: a short path for sockets, outside the scanned folder. It also
+// launch and the profile lets a confined one write: a short path for sockets, outside the scanned folder. Under the
+// `environment-and-system` read scope the profile also opens the tools the launch's PATH leads to and the folders the
+// user named (tool-folders.mjs; the tools are looked up at most once a minute). It also
 // provides `littlewhaleSandbox` (`isolated(exec)`, `planOf(exec)`), which the permission rules and the shell command
 // policy read. Before a shell call (`tools/pre-execute`) it refuses wider access the agent may not ask for, checks
 // the environment (scan.mjs, walked at most once a minute: host channels refuse the call; files hard-linked from
@@ -15,14 +17,16 @@
 // (`tools/post-execute`) it adds the fallback note and records the launch in the agent's log. State is per session.
 import { execFileSync } from "node:child_process";
 import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { makeOwnFolder } from "../../own-folder.mjs";
 import { launchArgv } from "./launch.mjs";
-import { bwrapArgs, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
-import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE } from "./rule.mjs";
+import { bwrapArgs, closedToCommands, SANDBOX_EXEC, seatbeltProfile } from "./profile.mjs";
+import { backendOf, ESCALATION_OFF, FALLBACK_NOTE, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, PRIVATE_TMP, roughCommands, SCAN_INCOMPLETE, TOOLS_REUSE_MS } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
+import { chosenFolders, commandTools, dataPlaces, mergeGrants } from "./tool-folders.mjs";
 import { linkedWorktree, WORKTREE_BWRAP_LIMITATION, WORKTREE_BWRAP_NOTICE, worktreeGrant } from "./worktree.mjs";
 import { createScanner, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 
@@ -99,7 +103,7 @@ function withLine(decision, result, line) {
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ environment: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, gitReadOnly: boolean, gitWorktreeCommits?: boolean, escalation: string }>,
+ * @param {{ environment: string, engineHome: string, agents: Record<string, { sandbox: string, sandboxReadScope: string, sandboxReadFolders: string[], gitReadOnly: boolean, gitWorktreeCommits?: boolean, escalation: string }>,
  *   fallback: string, tools: Record<string, { commands: string[] }> }} config
  */
 export async function apply(ctx, config) {
@@ -153,6 +157,23 @@ export async function apply(ctx, config) {
 
   const planOf = (preset) => launchPlan({ level: entryOf(preset).sandbox, backend });
 
+  /** The tools each PATH leads to, with when they were looked up. */
+  const toolsByPath = new Map();
+  /** What a launch may read besides the environment and the system: the tools on its PATH and the agent's own list. */
+  const readableOf = (entry, path) => {
+    const writable = [environment, ...(runtime ? [runtime] : [])];
+    const home = homedir();
+    let known = toolsByPath.get(path);
+    if (!known || Date.now() - known.at >= TOOLS_REUSE_MS) {
+      const tools = commandTools({ path, closed: (real) => closedToCommands(real, backend), writable, places: dataPlaces({ home, engineHome: config.engineHome, env: process.env }), engineHome: config.engineHome });
+      if (!tools.complete) process.stderr.write("littlewhale-os-sandbox: the PATH holds too many programs to look at; the last ones may not be readable to commands\n");
+      known = { at: Date.now(), tools };
+      toolsByPath.set(path, known);
+    }
+    const chosen = chosenFolders(entry.sandboxReadFolders, { home, writable });
+    if (chosen.missing.length) tell("missing-folders", missingFoldersNotice(chosen.missing));
+    return mergeGrants(known.tools, chosen);
+  };
 
   ctx.provide("littlewhaleSandbox", {
     /** Whether a call runs under OS isolation. */
@@ -201,6 +222,7 @@ export async function apply(ctx, config) {
           environment,
           writable: runtime ? [runtime] : [],
           readScope: entry.sandboxReadScope,
+          ...(entry.sandboxReadScope === "environment-and-system" ? { readable: readableOf(entry, shaped.env.set.PATH ?? process.env.PATH ?? "") } : {}),
           gitReadOnly,
           gitWorktree,
           network: network.mode === "deny" ? { mode: "deny" } : network.port ? { mode: "proxy", port: network.port } : { mode: "allow" },

@@ -92,6 +92,10 @@ The journal says why. Common causes:
 - the tool is offered only when a harness option turns its feature on;
 - the engine does not run that tool yet (see its window in [Tools](libraries.md#tools)).
 
+## A command cannot run a tool that is installed
+
+A command that ends in `Operation not permitted` for a file of the tool, or a tool that says it has no version or toolchain installed, ran under the **OS sandbox** with **What commands may read** set to **Environment and system**, and the tool keeps files where its program on your `PATH` does not lead: `~/.rustup`, `~/.pyenv`, an SDK, a package cache. Add that folder to **More folders commands may read**, and, when the tool looks for it in your home, its variable to **Extra variables** ([Harnesses](harnesses.md#safety)). A tool missing altogether is not on the `PATH` LittleWhale was started with.
+
 ## A pull request tool fails
 
 The pull request tools need `git` and a run environment that is a git repository: `The working folder is not a git repository` means the environment's folder has no `.git` of its own. An error about the upstream means the harness's **Upstream repository** is missing, is not a repository, or cannot be read under the OS sandbox (set **What commands may read** to **Everything**). An error about the base branch names the branches there are: set **Base branch** to one of them. [Pull requests](pull-requests.md) explains the options.

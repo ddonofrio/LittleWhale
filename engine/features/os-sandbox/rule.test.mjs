@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { escalationTransform, withoutEscalation } from "./gateway.mjs";
 import { launchArgv } from "./launch.mjs";
-import { bwrapArgs, seatbeltProfile } from "./profile.mjs";
-import { backendOf, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, mutatesGit, roughCommands, RUNTIME_FOLDER_PREFIX, runtimeFolderPath, runtimeFolderRefusal } from "./rule.mjs";
+import { bwrapArgs, closedToCommands, seatbeltProfile } from "./profile.mjs";
+import { backendOf, gitAskText, hardLinkNotice, hardLinkText, hostChannelText, incompleteScanNotice, launchPlan, missingFoldersNotice, mutatesGit, roughCommands, RUNTIME_FOLDER_PREFIX, runtimeFolderPath, runtimeFolderRefusal } from "./rule.mjs";
 import { ensureRuntimeFolder } from "./runtime-folder.mjs";
 import { createScanner, scanEnvironment, SCAN_MAX_ENTRIES, SCAN_SECONDS } from "./scan.mjs";
 import feature from "./feature.mjs";
@@ -50,6 +50,33 @@ test("the bubblewrap arguments bind the environment and, under the narrow scope,
   assert.ok(all.join(" ").includes("--bind /w /w --ro-bind /w/.git /w/.git"));
   const narrow = bwrapArgs({ environment: "/w", readScope: "environment-and-system", gitReadOnly: false, network: { mode: "allow" } }, (path) => path === "/usr");
   assert.ok(narrow.includes("/usr") && !narrow.includes("/etc") && !narrow.includes("--unshare-net"));
+});
+
+test("under the narrow scope the user's tools are readable, folders whole and programs one by one, and never writable", () => {
+  const readable = { folders: ["/Users/u/node-v1.2"], files: ["/Users/u/bin/tool"], links: [{ path: "/Users/u/bin/node", target: "../node-v1.2/bin/node" }] };
+  const confinement = { environment: "/w", readScope: "environment-and-system", readable, gitReadOnly: false, network: { mode: "allow" } };
+  const lines = seatbeltProfile(confinement).split("\n");
+  const allowed = lines.findIndex((line) => line.startsWith("(allow file-read-data"));
+  assert.ok(allowed > lines.findIndex((line) => line.startsWith("(deny file-read-data")));
+  assert.match(lines[allowed], /\(subpath "\/Users\/u\/node-v1\.2"\)/);
+  assert.match(lines[allowed], /\(literal "\/Users\/u\/bin\/tool"\)/);
+  assert.doesNotMatch(lines.find((line) => line.startsWith("(allow file-write*")), /Users/);
+  const args = bwrapArgs(confinement).join(" ");
+  assert.match(args, /--tmpfs \/tmp --symlink \.\.\/node-v1\.2\/bin\/node \/Users\/u\/bin\/node --ro-bind-try \/Users\/u\/node-v1\.2 \/Users\/u\/node-v1\.2 --ro-bind-try \/Users\/u\/bin\/tool \/Users\/u\/bin\/tool --bind \/w \/w/);
+  assert.doesNotMatch(bwrapArgs({ ...confinement, readScope: "all" }).join(" "), /Users/);
+});
+
+test("the homes are closed to commands until opened, and the system's folders and Homebrew's are not", () => {
+  assert.equal(closedToCommands("/Users/u/x", "macos-seatbelt"), true);
+  assert.equal(closedToCommands("/opt/homebrew/bin/gh", "macos-seatbelt"), false);
+  assert.equal(closedToCommands("/usr/local/bin/x", "macos-seatbelt"), false);
+  assert.equal(closedToCommands("/home/u/x", "bubblewrap"), true);
+  assert.equal(closedToCommands("/usr/bin/git", "bubblewrap"), false);
+  assert.equal(closedToCommands("/home/linuxbrew/.linuxbrew/bin/gh", "bubblewrap"), false);
+});
+
+test("entries of the user's list that lead nowhere are told in one sentence", () => {
+  assert.equal(missingFoldersNotice(["~/gone"]), "More folders commands may read names ~/gone, which is not on this machine or not an absolute path: nothing is opened for it.");
 });
 
 test("the runtime folder's path is short, in /tmp, and the same for the same environment", () => {
@@ -196,8 +223,9 @@ test("the escalation transform takes the escalation parameters out of every tool
 
 test("compile turns the platform sandbox off and gives each agent's options to the launcher", () => {
   const definition = { agents: [{ id: "lead", tools: ["bash"] }] };
-  const out = feature.compile({ definition, optionsFor: () => ({ sandbox: "os-required", sandboxReadScope: "all", gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" }), paths: { environment: "/w" }, families: [] });
+  const out = feature.compile({ definition, optionsFor: () => ({ sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" }), paths: { environment: "/w", swarmMemory: "/home/swarm-memory" }, families: [] });
   assert.deepEqual(out.patch, [{ id: "sandbox", disabled: true }]);
-  assert.deepEqual(out.root[0].config.agents, { "lw-lead": { sandbox: "os-required", sandboxReadScope: "all", gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" } });
+  assert.deepEqual(out.root[0].config.agents, { "lw-lead": { sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" } });
+  assert.equal(out.root[0].config.engineHome, "/home");
   assert.equal(out.gateway.length, 1);
 });

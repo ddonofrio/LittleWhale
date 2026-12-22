@@ -334,6 +334,7 @@
     "os-sandbox": {
       "sandbox": "os-required",
       "sandboxReadScope": "all",
+      "sandboxReadFolders": [],
       "gitReadOnly": false,
       "gitWorktreeCommits": false,
       "outsideHardLinks": "ignore",

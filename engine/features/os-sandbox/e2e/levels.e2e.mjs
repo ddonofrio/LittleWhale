@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { link, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, link, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -146,6 +146,69 @@ test("under environment-and-system, a file outside the environment cannot be rea
   assert.doesNotMatch(text, /far away/);
   assert.match(text, /^\d+$/m);
   assert.match(text, /here/);
+});
+
+/**
+ * A home with a tool as version managers install one: `.local/bin/greet` on the PATH links into a versioned folder,
+ * whose program reads a file of its own beside it. The home also holds a secret, and a key with a program's mode in
+ * a folder that is on the PATH by mistake.
+ */
+async function homeWithTool(t) {
+  const home = await realpath(await mkdtemp(join(tmpdir(), "lw-sandbox-home-")));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const release = join(home, ".local/share/greet-1.2.0");
+  for (const folder of [join(release, "bin"), join(release, "lib"), join(home, ".local/bin"), join(home, ".ssh"), join(home, ".cache/greet")]) await mkdir(folder, { recursive: true });
+  await writeFile(join(release, "lib/words.txt"), "hello from the tool\n");
+  await writeFile(join(release, "bin/greet"), `#!/bin/bash\ncat "${release}/lib/words.txt"\n`);
+  await chmod(join(release, "bin/greet"), 0o755);
+  await symlink("../share/greet-1.2.0/bin/greet", join(home, ".local/bin/greet"));
+  await writeFile(join(home, "secret.txt"), "far away");
+  await writeFile(join(home, ".ssh/id_test"), "far away");
+  await chmod(join(home, ".ssh/id_test"), 0o755);
+  await writeFile(join(home, ".cache/greet/data.txt"), "cached words\n");
+  return home;
+}
+
+/** Open a harness whose engine runs with a user's home, and with that home's tools first on the PATH. */
+async function atHome(t, home, open) {
+  const { HOME, PATH } = process.env;
+  t.after(() => Object.assign(process.env, { HOME, PATH }));
+  Object.assign(process.env, { HOME: home, PATH: `${home}/.local/bin:${home}/.ssh:${PATH}` });
+  return open();
+}
+
+test("under environment-and-system, a command runs a tool installed in the user's home and cannot read the rest of that home", { skip }, async (t) => {
+  covers(t, "os-sandbox#user-tools", "os-sandbox.sandboxReadFolders:empty", "preset:littlewhale");
+  const home = await homeWithTool(t);
+  const h = await atHome(t, home, () => run(t, [`greet; cat ${home}/secret.txt ${home}/.ssh/id_test; ls ${home}; touch ${home}/.local/share/greet-1.2.0/x`], { preset: "littlewhale" }));
+  await h.send("Greet.");
+  const { text } = resultsOf(h)[0];
+  assert.match(text, /hello from the tool/);
+  assert.match(text, /secret\.txt: Operation not permitted/);
+  assert.match(text, /id_test: Operation not permitted/);
+  assert.match(text, /ls: .*: Operation not permitted/);
+  assert.match(text, /greet-1\.2\.0\/x: Operation not permitted/);
+  assert.doesNotMatch(text, /far away/);
+});
+
+test("under environment-and-system, a folder of the user's list can be read, and its neighbours cannot", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandboxReadFolders:one");
+  const home = await homeWithTool(t);
+  const h = await atHome(t, home, () => run(t, [`cat ${home}/.cache/greet/data.txt; cat ${home}/secret.txt`], { options: { "os-sandbox": { sandboxReadScope: "environment-and-system", sandboxReadFolders: ["~/.cache/greet"] } } }));
+  await h.send("Read.");
+  const { text } = resultsOf(h)[0];
+  assert.match(text, /cached words/);
+  assert.match(text, /secret\.txt: Operation not permitted/);
+  assert.deepEqual(notices(h), []);
+});
+
+test("several listed folders are opened, and the user is told once of one that is not there", { skip }, async (t) => {
+  covers(t, "os-sandbox.sandboxReadFolders:many");
+  const home = await homeWithTool(t);
+  const h = await atHome(t, home, () => run(t, [`cat ${home}/.cache/greet/data.txt`, `cat ${home}/.ssh/id_test`], { options: { "os-sandbox": { sandboxReadScope: "environment-and-system", sandboxReadFolders: ["~/.cache/greet", `${home}/.ssh`, "~/gone"] } } }));
+  await h.send("Read.");
+  assert.deepEqual(resultsOf(h).map((result) => result.text.trim()), ["cached words", "far away"]);
+  assert.deepEqual(notices(h), ["More folders commands may read names ~/gone, which is not on this machine or not an absolute path: nothing is opened for it."]);
 });
 
 test("under the all read scope, a file outside the environment can be read", { skip }, async (t) => {

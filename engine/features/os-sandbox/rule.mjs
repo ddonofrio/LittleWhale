@@ -49,8 +49,20 @@ export function incompleteScanNotice(entries, seconds) {
   return `The environment was not fully scanned for sockets, pipes, devices, and outside hard links: it holds more than ${entries} entries or takes longer than ${seconds} seconds to walk. Shell commands run without that check.`;
 }
 
+/**
+ * Told to the user once per node when entries of `sandboxReadFolders` name nothing on this machine.
+ * @param {string[]} entries
+ * @returns {string}
+ */
+export function missingFoldersNotice(entries) {
+  return `More folders commands may read names ${entries.join(", ")}, which ${entries.length === 1 ? "is" : "are"} not on this machine or not an absolute path: nothing is opened for ${entries.length === 1 ? "it" : "them"}.`;
+}
+
 /** The launch record's limitation when the scan did not finish. */
 export const SCAN_INCOMPLETE = "workdir_scan_incomplete";
+
+/** How long one reading of the PATH's tools serves later launches, in milliseconds: as long as an environment scan. */
+export const TOOLS_REUSE_MS = 60_000;
 
 /** The private temporary folder of the environment, which TMPDIR names: inside it, so a sandbox lets it be written. */
 export const PRIVATE_TMP = ".littlewhale/tmp";

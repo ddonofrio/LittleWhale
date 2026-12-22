@@ -767,6 +767,7 @@
     "os-sandbox": {
       "sandbox": "off",
       "sandboxReadScope": "all",
+      "sandboxReadFolders": [],
       "gitReadOnly": true,
       "gitWorktreeCommits": false,
       "outsideHardLinks": "ignore",

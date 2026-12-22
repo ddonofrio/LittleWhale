@@ -349,6 +349,7 @@
     "os-sandbox": {
       "sandbox": "os-required",
       "sandboxReadScope": "environment-and-system",
+      "sandboxReadFolders": [],
       "gitReadOnly": false,
       "gitWorktreeCommits": false,
       "outsideHardLinks": "notice",
