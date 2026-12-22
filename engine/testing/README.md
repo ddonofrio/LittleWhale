@@ -102,7 +102,7 @@ A test that acts while an agent works holds the model's answer with the step opt
 
 ### Live tests
 
-[`live.mjs`](live.mjs) holds the live models (`LIVE_MODELS.primary` `qwen/qwen4-35b-a3b`, `LIVE_MODELS.second` `qwen/qwen3.5-9b`, and `LIVE_MODELS.embeddings` `baai/bge-base-en-v1.5`, OpenRouter's embeddings model for a harness that declares the `embeddings` service), `e2eMode()` (`LITTLEWHALE_E2E`: `scripted` by default, `live`, or `all`), and `liveKey()`, which reads the OpenRouter provider's key from `~/.littlewhale/providers.json`. The key goes to the engine as a node secret only; it is never printed or written.
+[`live.mjs`](live.mjs) holds the live models (`LIVE_MODELS.primary` `qwen/qwen4-35b-a3b`, `LIVE_MODELS.second` `qwen/qwen3.5-9b`, and `LIVE_MODELS.embeddings` `baai/bge-base-en-v1.5`, OpenRouter's embeddings model for a harness that declares the `embeddings` service), `e2eMode()` (`LITTLEWHALE_E2E`: `scripted` by default, `live`, or `all`), and `liveKey()`, which reads the OpenRouter provider's key from `~/.littlewhale/providers.json`. The key goes to the engine as a node secret only; it is never printed or written. The one exception is Mini Coder's acceptance test ([`web/tests/e2e/mini-coder-acceptance.mjs`](../../web/tests/e2e/mini-coder-acceptance.mjs)), which types it in the provider form of a temporary profile, as a user does, and removes it from there when it ends.
 
 ```js
 liveTest("a live small model asked to create a file writes it with the given content", async (t, live) => {
@@ -112,7 +112,7 @@ liveTest("a live small model asked to create a file writes it with the given con
 });
 ```
 
-`liveTest` skips the test, with the reason, in `scripted` mode or without a key, and otherwise tries it up to `LIVE_TRIES` (3) times, saying in a diagnostic which try passed. `liveHarness(t, spec, live)` opens a node like `harness` whose agents run the live model on OpenRouter.
+`liveTest` skips the test, with the reason, in `scripted` mode or without a key, and otherwise tries it up to `LIVE_TRIES` (3) times, saying in a diagnostic which try passed; `liveTest(name, fn, { tries: 1 })` changes that for a test too long to repeat. `liveHarness(t, spec, live)` opens a node like `harness` whose agents run the live model on OpenRouter.
 
 ### Limits
 

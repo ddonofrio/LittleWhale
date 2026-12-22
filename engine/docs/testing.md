@@ -19,7 +19,7 @@ End-to-end tests need DeepSeek Harness built once (`npm run setup`).
 **A live model** is a small model on OpenRouter, reached with the key of the OpenRouter provider saved in the user's LittleWhale profile (`~/.littlewhale/providers.json`). It shows that a real small model, given the harness's prompts and tool descriptions, does the thing unaided. Live tests cost money and vary from run to run, so:
 
 - a live test asserts what the harness did (a tool ran, a file exists, a turn ended), never the model's words;
-- it may try up to three times, and says how many tries it took;
+- it may try up to three times, and says how many tries it took (Mini Coder's acceptance test, which is long, [tries once](../../web/DEVELOPMENT.md#mini-coder-on-a-real-model));
 - it is skipped, not failed, when no key is found;
 - it uses the models named in [`testing/live.mjs`](../testing/live.mjs), each under one dollar per million tokens.
 

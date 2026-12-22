@@ -58,25 +58,26 @@ export function liveKey(file = join(homedir(), ".littlewhale", "providers.json")
 
 /**
  * A live test: skipped unless the suite's mode runs live tests and a key is found; otherwise `fn` runs with the
- * key, up to LIVE_TRIES times until it passes. The test's diagnostics say how many tries it took.
+ * key, up to `tries` times until it passes. The test's diagnostics say how many tries it took.
  * @param {string} name
  * @param {(t: import("node:test").TestContext, live: { key: string, model: string, attempt: number }) => Promise<void>} fn
+ * @param {{ tries?: number }} [options]  `tries` is LIVE_TRIES unless a try is too long to repeat
  */
-export function liveTest(name, fn) {
+export function liveTest(name, fn, { tries = LIVE_TRIES } = {}) {
   const mode = e2eMode();
   const key = mode === "scripted" ? null : liveKey();
   const skip = mode === "scripted" ? "live tests run with LITTLEWHALE_E2E=live or all" : key ? false : "no OpenRouter key in ~/.littlewhale/providers.json";
   test(name, { skip }, async (t) => {
     let last;
-    for (let attempt = 1; attempt <= LIVE_TRIES; attempt++) {
+    for (let attempt = 1; attempt <= tries; attempt++) {
       try {
         // Each try opens its own folders and node; their cleanup runs when the test ends.
         await fn(t, { key, model: LIVE_MODELS.primary, attempt });
-        t.diagnostic(`passed on try ${attempt} of ${LIVE_TRIES}`);
+        t.diagnostic(`passed on try ${attempt} of ${tries}`);
         return;
       } catch (error) {
         last = error;
-        t.diagnostic(`try ${attempt} of ${LIVE_TRIES} failed: ${error?.message ?? error}`);
+        t.diagnostic(`try ${attempt} of ${tries} failed: ${error?.message ?? error}`);
       }
     }
     throw last;
