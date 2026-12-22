@@ -57,33 +57,25 @@ test("a call's clock fires at its limit with the timeout's reason", () => {
   assert.equal(clock.signal.reason.code, TOOL_TIMEOUT);
 });
 
-test("held while the call waits for its turn, the clock does not fire; when the work starts it counts the whole limit from then", () => {
+test("a clock whose limit is lifted never fires, and still aborts when the caller cancels", () => {
+  const upstream = new AbortController();
   const timers = fakeTimers();
-  const clock = callClock({ timeoutMs: 1000, reason, timers });
+  const clock = callClock({ upstream: upstream.signal, timeoutMs: 1000, reason, timers });
   timers.run(800);
-  clock.hold();
-  timers.run(60_000);
+  clock.lift();
+  timers.run(24 * 3_600_000);
   assert.equal(clock.signal.aborted, false);
-  clock.restart();
-  timers.run(999);
-  assert.equal(clock.signal.aborted, false);
-  timers.run(1);
-  assert.equal(clock.signal.reason.code, TOOL_TIMEOUT);
+  assert.equal(timers.pending(), 0);
+  upstream.abort(new Error("stopped"));
+  assert.equal(clock.signal.reason.message, "stopped");
 });
 
-test("a caller's cancel aborts with its own reason, and a clock that fired or ended does not start again", () => {
+test("a caller's cancel aborts with its own reason, and an ended clock leaves no timer", () => {
   const upstream = new AbortController();
   const timers = fakeTimers();
   const clock = callClock({ upstream: upstream.signal, timeoutMs: 1000, reason, timers });
   upstream.abort(new Error("stopped"));
   assert.equal(clock.signal.reason.message, "stopped");
-  const fired = callClock({ timeoutMs: 1000, reason, timers });
-  timers.run(1000);
-  fired.restart();
-  assert.equal(fired.signal.reason.code, TOOL_TIMEOUT);
-  const endedTimers = fakeTimers();
-  const ended = callClock({ timeoutMs: 1000, reason, timers: endedTimers });
-  ended.dispose();
-  ended.restart();
-  assert.equal(endedTimers.pending(), 0);
+  clock.dispose();
+  assert.equal(timers.pending(), 0);
 });

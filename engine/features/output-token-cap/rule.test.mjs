@@ -11,8 +11,13 @@ test("a model limit below the option caps the reply at the model's limit", () =>
   assert.equal(capOf({ option: 8192, modelLimit: 4096, room: 20000 }), 4096);
 });
 
-test("the model limit chosen as the option caps the reply at the model's declared limit", () => {
-  assert.equal(capOf({ option: null, modelLimit: 4096, room: 20000 }), 4096);
+test("with no limit chosen, a model of a catalog keeps the limit its maker publishes, within the room", () => {
+  assert.equal(capOf({ option: null, modelLimit: 4096, catalog: true, room: 20000 }), 4096);
+  assert.equal(capOf({ option: null, modelLimit: 4096, catalog: true, room: 1500 }), 1500);
+});
+
+test("with no limit chosen, a server no catalog describes is given none, whatever its listing says", () => {
+  assert.equal(capOf({ option: null, modelLimit: 4096, catalog: false, room: 1500 }), null);
 });
 
 test("a prompt that leaves less room than the cap caps the reply at the room, never below the minimum", () => {
@@ -21,8 +26,8 @@ test("a prompt that leaves less room than the cap caps the reply at the room, ne
   assert.equal(capOf({ option: 8192.5, modelLimit: null, room: 9000.7 }), 8192);
 });
 
-test("with neither the option nor the model's limit, nothing replaces the adapter's limit", () => {
-  assert.equal(capOf({ option: null, modelLimit: null, room: 1000 }), null);
+test("with neither the option nor the model's limit, the reply has none: the room alone is no limit", () => {
+  assert.equal(capOf({ option: null, modelLimit: null, catalog: true, room: 1000 }), null);
 });
 
 test("the room is the window less the prompt at four characters a token, unknown without a window", () => {

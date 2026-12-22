@@ -13,29 +13,14 @@
       "cancelStopsJobs": true
     },
     "step-limit": {
-      "maxSteps": 40,
+      "maxSteps": null,
       "stepCounting": "tool-rounds",
       "stepLimitAction": "final-pass",
       "stepsLeftNotice": 5
     },
     "tool-call-caps": {
-      "toolCaps": [
-        {
-          "tools": [
-            "render_html"
-          ],
-          "max": 1,
-          "then": "final-answer"
-        },
-        {
-          "tools": [
-            "knowledge_search"
-          ],
-          "max": 3,
-          "then": "notice"
-        }
-      ],
-      "maxFruitlessSteps": 3
+      "toolCaps": [],
+      "maxFruitlessSteps": null
     },
     "tool-call-parallelism": {
       "maxParallelToolCalls": 4,
@@ -52,7 +37,7 @@
     },
     "text-tool-calls": {
       "textToolCalls": true,
-      "maxTextCallsPerStep": 8
+      "maxTextCallsPerStep": null
     },
     "tool-call-repair": {
       "repairToolNames": "fuzzy",
@@ -62,7 +47,7 @@
       "rules": []
     },
     "malformed-call-breaker": {
-      "malformedCallLimit": 3
+      "malformedCallLimit": null
     },
     "repeated-calls": {
       "repeatDetection": "off",
@@ -76,6 +61,7 @@
       "repeatFailedTakeAwayAt": 3,
       "repeatTakeAwayFor": "until-another-tool",
       "repeatIgnore": [
+        "subagent",
         "todo_write",
         "wait_agent",
         "job_output",
@@ -111,19 +97,19 @@
     "reasoning": {
       "thinkingDefault": "unsloth-families",
       "preserveThinking": "template",
-      "windowThinkingBudget": true,
+      "windowThinkingBudget": false,
       "inlineThinkTags": true,
       "thoughtOpenedByTemplate": false
     },
     "output-token-cap": {
-      "maxOutputTokens": 16384
+      "maxOutputTokens": null
     },
     "output-cut-recovery": {
-      "lengthContinuations": 2,
+      "lengthContinuations": null,
       "answerContinuation": "message"
     },
     "abnormal-finish": {
-      "emptyResponseRetries": 2,
+      "emptyResponseRetries": null,
       "reasoningOnlyAnswer": "promote"
     },
     "structured-output": {
@@ -132,21 +118,21 @@
       "structuredOutputRetries": 2
     },
     "model-request-retry": {
-      "modelRetries": 4,
+      "modelRetries": null,
       "retryInitialDelayMs": 1000,
       "retryMaxDelayMs": 30000,
-      "retryAfterMaxMs": 60000,
+      "retryAfterMaxMs": null,
       "retryBadRequest": false,
       "retryAfterOutput": true,
       "retryJitter": 10
     },
     "stream-timeouts": {
-      "firstTokenTimeout": 1200,
-      "stallTimeout": 120,
-      "stallRetries": 2
+      "firstTokenTimeout": 3600,
+      "stallTimeout": 3600,
+      "stallRetries": null
     },
     "offline-wait": {
-      "offlineWait": 0
+      "offlineWait": null
     },
     "provider-connections": {},
     "auxiliary-model": {
@@ -161,7 +147,7 @@
     "compaction-triggers": {
       "autoCompact": true,
       "thresholdPercent": 85,
-      "overflowRetries": 2,
+      "overflowRetries": null,
       "maxRequestBytes": null,
       "recoverCutThought": true
     },
@@ -210,10 +196,10 @@
       "pruneMinFreedTokens": 1000
     },
     "tool-argument-elision": {
-      "elideToolArguments": true
+      "elideToolArguments": false
     },
     "compaction-limits-and-refusals": {
-      "compactionAttempts": 3,
+      "compactionAttempts": null,
       "whenContextCannotFit": "refuseWithAdvice",
       "refuseToolCallsWithoutRoom": true
     },
@@ -414,7 +400,7 @@
       "memoryLimitGb": 8,
       "fileSizeLimitMb": 4096,
       "maxProcesses": 10000,
-      "cpuSeconds": 600,
+      "cpuSeconds": null,
       "openFiles": 16384
     },
     "network-egress": {
@@ -499,8 +485,8 @@
     },
     "goal-mode": {
       "goals": false,
-      "goalMaxRounds": 20,
-      "goalStallRounds": 2,
+      "goalMaxRounds": null,
+      "goalStallRounds": null,
       "goalRoundDelaySeconds": 5,
       "goalWaits": true
     },
@@ -518,11 +504,11 @@
     },
     "scheduling": {
       "agentWakeups": false,
-      "maxWakeupsPerSession": 10,
+      "maxWakeupsPerSession": null,
       "wakeupHorizonDays": 7,
       "minWakeupSeconds": 10,
       "missedOccurrences": "latest",
-      "unattendedRunTimeoutSeconds": 1200,
+      "unattendedRunTimeoutSeconds": null,
       "unattendedTools": "all",
       "unattendedNotice": true
     },
@@ -589,28 +575,16 @@
     "1e0a0111-0000-4000-8000-000000000002": {
       "agent-definition": {
         "agentMode": "subagent"
-      },
-      "step-limit": {
-        "maxSteps": 12,
-        "stepsLeftNotice": 3
       }
     },
     "1e0a0112-0000-4000-8000-000000000003": {
       "agent-definition": {
         "agentMode": "subagent"
-      },
-      "step-limit": {
-        "maxSteps": 30,
-        "stepsLeftNotice": 5
       }
     },
     "1e0a0113-0000-4000-8000-000000000004": {
       "agent-definition": {
         "agentMode": "subagent"
-      },
-      "step-limit": {
-        "maxSteps": 16,
-        "stepsLeftNotice": 3
       }
     }
   }

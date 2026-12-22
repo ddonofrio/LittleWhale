@@ -59,6 +59,19 @@ export function replaceAppendix(description, text) {
   return paragraphs.join("\n\n");
 }
 
+/** How the paragraph starts that tells a model its launches in all are limited. */
+const LAUNCH_LIMIT = "Your swarm limits how many subagents it launches in all";
+
+/**
+ * The subagent description for an agent whose swarms set no limit in all: without the paragraph on that limit,
+ * which would have it spare launches it need not spare.
+ * @param {string} description
+ * @returns {string}
+ */
+export function withoutLaunchLimit(description) {
+  return description.split(/\n\n/).filter((paragraph) => !paragraph.startsWith(LAUNCH_LIMIT)).join("\n\n");
+}
+
 /**
  * The set_model description with the agent's models, the current one marked. From web/runtime/swarm-state.mjs.
  * @param {string} description

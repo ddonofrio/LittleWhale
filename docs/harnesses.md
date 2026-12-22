@@ -100,7 +100,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 | Step limit | How many steps a turn may take, whether the model is warned a few steps before they run out (LittleWhale warns at 5 left), and how it is brought to answer when they do. The number of steps and the warning may differ per agent, so a coordinator can stop after ten while a coder takes a hundred; each agent, a subagent too, counts its own |
 | Tool call caps | How many times a tool may run in one turn, and how many steps in a row whose calls were all refused bring the model to answer without tools (**Refused steps before an answer**; LittleWhale: 3, so two such steps end nothing and the third does) |
 | Parallel tool calls | How many of a step's tool calls run at once |
-| Tool call time limit | How long one tool call may run; a subagent launch that waits for a free place counts it from when its subagent starts |
+| Tool call time limit | How long one tool call may run. A subagent launch has no time limit: it lasts as long as the subagent works |
 | Tool presentation | Whether the model calls tools directly or writes programs that call them |
 
 ### Tool calls
@@ -122,7 +122,7 @@ What each group controls, feature by feature. The [option reference](../engine/d
 |---|---|
 | Sampling | The sampling each request is sent with (see [model settings](providers-and-models.md#model-settings-sampling)) |
 | Reasoning | Whether models think by default, whether past thoughts are kept, the thinking budget |
-| Reply length | The most tokens one reply may take |
+| Reply length | The most tokens one reply may take. With **No limit**, a server of your own is sent none and writes until the model ends; an online provider LittleWhale has a catalog of is sent the model's own limit |
 | Cut replies | Recovering a reply cut by its token limit |
 | Empty and blocked replies | Asking again for an empty reply; handling filtered replies |
 | Structured output | Making the lead's answer a JSON object that fits a schema |
@@ -146,7 +146,7 @@ How an agent's conversation is kept within its model's context window.
 | Tool result limits | How much of one tool result the model reads; the rest is saved to a file it can read |
 | Tool result pruning | Shrinks old tool results without a model call |
 | Tool argument receipts | Replaces large arguments of past calls with short receipts |
-| Compaction limits and refusals | How many compactions a turn may run, and what happens when it still does not fit |
+| Compaction limits and refusals | How many compactions a turn may run, or no limit, and what happens when it still does not fit |
 | Continue after compaction | Tells the model to go on after a compaction |
 | Conversation archive | Keeps what compaction removed searchable |
 | Images in context, Attachments in context | How images and attached files enter the context |

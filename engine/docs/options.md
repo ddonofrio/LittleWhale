@@ -243,7 +243,7 @@ A reply cut by its token limit: a cut thought is retried with thinking off, a cu
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| Continuations per step | `lengthContinuations` | number: 0 to 10 |  | 2 | 0 | 0 | 2 |
+| Continuations per step | `lengthContinuations` | number: 0 to 10, or no limit |  | 2 | 0 | 0 | 2 |
 | Continuing a cut answer | `answerContinuation` | select: `prefill` (Prefill), `message` (Ask to continue), `off` (Off) |  | `message` | `off` | `off` | `prefill` |
 
 ### Empty and blocked replies (`abnormal-finish`)
@@ -252,7 +252,7 @@ A reply with no usable output is asked for again; a reply that only thought is a
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| Retries of an empty reply | `emptyResponseRetries` | number: 0 to 20 |  | 2 | 5 | 2 | 0 |
+| Retries of an empty reply | `emptyResponseRetries` | number: 0 to 20, or no limit |  | 2 | 5 | 2 | 0 |
 | A reply that only thought | `reasoningOnlyAnswer` | select: `accept` (Accept), `retry` (Ask again), `promote` (Show the thought) |  | `promote` | `accept` | `retry` | `promote` |
 
 ### Structured output (`structured-output`)
@@ -332,7 +332,7 @@ When an agent's context is compacted: over a threshold, after a provider overflo
 |---|---|---|---|---|---|---|---|
 | Compact automatically | `autoCompact` | toggle: on or off | yes | on | on | on | on |
 | Compact above (% of the window) | `thresholdPercent` | slider: 10% to 100% | yes | 85% | 75% | 100% | 100% |
-| Re-sends after an overflow | `overflowRetries` | number: 0 to 10 | yes | 2 | 1 | 3 | 1 |
+| Re-sends after an overflow | `overflowRetries` | number: 0 to 10, or no limit | yes | 2 | 1 | 3 | 1 |
 | Largest request (bytes) | `maxRequestBytes` | number: 1000 to 100000000, or no limit |  | no limit | no limit | 1250000 | no limit |
 | Recover a thought the window cut | `recoverCutThought` | toggle: on or off | yes | on | off | off | on |
 
@@ -434,7 +434,7 @@ How many compactions a turn may run, and what happens when the context still can
 
 | Option | Id | Kind | Per agent | LittleWhale | DeepSeek Harness | Kilo Code | Unsloth Studio |
 |---|---|---|---|---|---|---|---|
-| Compactions a turn | `compactionAttempts` | number: 1 to 10 | yes | 3 | 2 | 3 | 1 |
+| Compactions a turn | `compactionAttempts` | number: 1 to 10, or no limit | yes | 3 | 2 | 3 | 1 |
 | When the context cannot fit | `whenContextCannotFit` | select: `sendAnyway` (Send anyway), `stopWithError` (Stop with an error), `refuseWithAdvice` (Stop with advice) | yes | `refuseWithAdvice` | `sendAnyway` | `stopWithError` | `refuseWithAdvice` |
 | Refuse tool calls without room | `refuseToolCallsWithoutRoom` | toggle: on or off | yes | on | off | off | on |
 

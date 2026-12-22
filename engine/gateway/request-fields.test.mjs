@@ -95,6 +95,16 @@ test("maxTokens replaces the reply's limit in the field the request already uses
   for (const bad of [0, 1.5, "100"]) assert.equal(applyRequestFields(request({ max_tokens: 9 }), { maxTokens: bad }, CHAT).dropped[0].field, "maxTokens");
 });
 
+test("maxTokens null removes the reply's limit, whichever name the request gives it, and drops nothing", () => {
+  const plain = applyRequestFields(request({ max_tokens: 27000 }), { maxTokens: null }, CHAT);
+  assert.deepEqual([plain.body, plain.dropped], [request(), []]);
+  assert.deepEqual(applyRequestFields(request({ max_completion_tokens: 27000 }), { maxTokens: null }, CHAT).body, request());
+  const { max_output_tokens: _limit, ...free } = responsesRequest();
+  assert.deepEqual(applyRequestFields(responsesRequest(), { maxTokens: null }, RESPONSES).body, free);
+  // A format the gateway does not rewrite keeps the adapter's limit, which such a format may require.
+  assert.deepEqual(applyRequestFields({ model: "m", max_tokens: 9 }, { maxTokens: null }, { format: null, api: "anthropic" }), { body: { model: "m", max_tokens: 9 }, dropped: [] });
+});
+
 test("fields this transform does not know are left alone", () => {
   const { body, dropped } = applyRequestFields(request(), { thinkingWindow: 8192 }, CHAT);
   assert.deepEqual(body, request());

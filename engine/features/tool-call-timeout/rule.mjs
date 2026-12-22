@@ -38,45 +38,21 @@ export function timeoutResult(timeoutMs) {
 }
 
 /**
- * The time limit of one tool call, as a timer the call's own work may pause and restart: the signal the tool runs
- * with aborts when the caller cancels or when the timer fires, whichever comes first, and only the timer's abort
- * carries `reason()`. `hold` stops the timer while the call waits for its turn (time that is not the call's work);
- * `restart` gives the call its whole limit again from now, when its work starts. Neither does anything once the
- * timer fired or the call ended. They exist for a call that waits in a queue, such as a subagent launch waiting for
- * a place, and are not a way to get more time.
+ * The time limit of one tool call: the signal the tool runs with aborts when the caller cancels or when the timer
+ * fires, whichever comes first, and only the timer's abort carries `reason()`. `lift` takes the limit off for the
+ * rest of the call, which then ends only by itself or by the caller's cancel. It is for a call that lasts as long as
+ * another agent's work, such as a subagent launch.
  * @param {{ upstream?: AbortSignal, timeoutMs: number, reason: () => Error, timers?: { set: (fn: () => void, ms: number) => unknown, clear: (id: unknown) => void } }} input
- * @returns {{ signal: AbortSignal, hold: () => void, restart: () => void, dispose: () => void }}
+ * @returns {{ signal: AbortSignal, lift: () => void, dispose: () => void }}
  */
 export function callClock({ upstream, timeoutMs, reason, timers = { set: setTimeout, clear: clearTimeout } }) {
   const timer = new AbortController();
-  let id = null;
-  let over = false;
-  const disarm = () => {
-    if (id !== null) timers.clear(id);
-    id = null;
-  };
-  const arm = () => {
-    id = timers.set(() => {
-      id = null;
-      over = true;
-      timer.abort(reason());
-    }, timeoutMs);
-  };
-  arm();
+  const id = timers.set(() => timer.abort(reason()), timeoutMs);
+  const disarm = () => timers.clear(id);
   return {
     // AbortSignal.any takes the reason of whichever aborts first, so a caller's cancel stays an ordinary abort.
     signal: upstream ? AbortSignal.any([upstream, timer.signal]) : timer.signal,
-    hold() {
-      if (!over) disarm();
-    },
-    restart() {
-      if (over) return;
-      disarm();
-      arm();
-    },
-    dispose() {
-      over = true;
-      disarm();
-    },
+    lift: disarm,
+    dispose: disarm,
   };
 }

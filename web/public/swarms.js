@@ -12,7 +12,7 @@ import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { effortChoices, hasLevels } from "/reasoning-effort.js";
 import { createSearchSelect } from "/search-select.js";
-import { ACCESS_LABELS, FULL_MEMORY, LIMITS, MEMORY_TYPES, canSetEffort, canSwitchModel, missingTools, normalizeSwarm } from "/swarm.js";
+import { ACCESS_LABELS, FULL_MEMORY, LIMITS, MEMORY_TYPES, canSetEffort, canSwitchModel, launchesInAll, missingTools, normalizeSwarm } from "/swarm.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
@@ -111,7 +111,7 @@ export function renderSwarms(list, view) {
 function summary(swarm) {
   return [
     count(swarm.agents.length, "agent"),
-    swarm.subagents.enabled && `subagents: ${swarm.subagents.parallel} at a time, ${swarm.subagents.serial} in all`,
+    swarm.subagents.enabled && `subagents: ${swarm.subagents.parallel} at a time, ${launchesInAll(swarm.subagents.serial)}`,
     swarm.messaging && "messages",
   ]
     .filter(Boolean)
@@ -166,6 +166,7 @@ function showForm(win, swarm, agents) {
         <ul class="swarm-launchable"></ul>
         <label class="swarm-number"><input type="number" name="parallel" min="${LIMITS.parallel.min}" max="${LIMITS.parallel.max}" step="1"><span>subagents running at the same time</span></label>
         <label class="swarm-number"><input type="number" name="serial" min="${LIMITS.serial.min}" max="${LIMITS.serial.max}" step="1"><span>subagents launched in all, one after another; the harness refuses the next one</span></label>
+        <label class="swarm-check"><input type="checkbox" name="serialUnlimited"><span>No limit in all: agents launch as many subagents as they need</span></label>
         <label class="swarm-check"><input type="checkbox" name="stopOthers"><span>Let agents stop subagents of the swarm that they did not launch</span></label>
       </div>
     </fieldset>
@@ -194,7 +195,8 @@ function showForm(win, swarm, agents) {
   }
   el.subagents.checked = swarm.subagents.enabled;
   el.parallel.value = swarm.subagents.parallel;
-  el.serial.value = swarm.subagents.serial;
+  el.serial.value = swarm.subagents.serial ?? "";
+  el.serialUnlimited.checked = swarm.subagents.serial === null;
   el.stopOthers.checked = swarm.subagents.stopOthers;
   el.messaging.checked = swarm.messaging;
 
@@ -265,7 +267,8 @@ function showForm(win, swarm, agents) {
     toggle("switchEffort", canSetEffort(levelCounts(ids)));
     const sub = el.subagents.checked;
     form.querySelector('[data-part="subagents"]').classList.toggle("swarm-off", !sub);
-    for (const name of ["parallel", "serial", "stopOthers"]) el[name].disabled = !sub;
+    for (const name of ["parallel", "serialUnlimited", "stopOthers"]) el[name].disabled = !sub;
+    el.serial.disabled = !sub || el.serialUnlimited.checked;
     drawLaunchable(ids, sub);
     drawMemory(ids);
   }
@@ -348,6 +351,10 @@ function showForm(win, swarm, agents) {
   }
 
   el.subagents.addEventListener("change", sync);
+  el.serialUnlimited.addEventListener("change", () => {
+    el.serial.value = el.serialUnlimited.checked ? "" : LIMITS.serial.default;
+    sync();
+  });
   body.append(form);
   sync();
   el.name.focus();
@@ -384,7 +391,7 @@ function showForm(win, swarm, agents) {
         enabled: el.subagents.checked,
         agentIds: ids.filter((id) => launchable.has(id)),
         parallel: number(el.parallel, LIMITS.parallel),
-        serial: number(el.serial, LIMITS.serial),
+        serial: el.serialUnlimited.checked ? null : number(el.serial, LIMITS.serial),
         stopOthers: el.stopOthers.checked,
       },
       messaging: el.messaging.checked,

@@ -57,6 +57,7 @@ test("a cut reply is left as it is when off, exhausted, an echo, with calls, or 
   assert.deepEqual(decide(out("Half"), { answerContinuation: "off" }), { kind: "stop", why: "off" });
   assert.deepEqual(decide(out("", "t"), { answerContinuation: "off" }), { kind: "thought" });
   assert.deepEqual(decide(out("Half"), { continued: 2 }), { kind: "stop", why: "exhausted" });
+  assert.deepEqual(decide(out("Half"), { continued: 500, limit: null }), { kind: "answer", mode: "message" }, "no limit is never exhausted");
   assert.deepEqual(decide(out("line again\n".repeat(60))), { kind: "stop", why: "echo" });
   assert.deepEqual(decide(out("Half", "", 1)), { kind: "stop", why: "calls" });
   assert.deepEqual(decide(out("", "")), { kind: "stop", why: "empty" });

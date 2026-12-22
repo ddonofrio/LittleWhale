@@ -127,6 +127,27 @@ test("with overflowRetries at its most an overflow is recovered", async (t) => {
   assert.equal(answer.error, false, answer.text);
 });
 
+test("with no limit on the re-sends, a step that overflows again and again is compacted and sent until it fits, and one that nothing makes smaller ends the turn", async (t) => {
+  covers(t, "compaction-triggers.overflowRetries:unlimited", "compaction-triggers#overflow-unlimited");
+  const free = rolling({ "compaction-triggers": { overflowRetries: null } });
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [smallAgent({ contextWindow: 16000 })],
+    options: free,
+    script: [...turns.map((word) => say(`${word} answered.`)), overflow(), overflow(), overflow(), say("Fits.")],
+  });
+  // Each turn is half the one before, so each compaction, which halves the prompt, drops one.
+  for (const [index, word] of turns.entries()) await h.send(long(word, 16000 / 2 ** index));
+  const answer = await h.send("Last.");
+  assert.equal(answer.error, false, answer.text);
+  assert.equal(answer.text, "Fits.");
+  assert.equal(recordsOf(h, "compaction-triggers").filter((record) => record.kind === "overflow").length, 3);
+  const stuck = await harness(t, { features: FEATURES, agents: [smallAgent({ contextWindow: 4000 })], options: free, script: Array.from({ length: 20 }, () => overflow()) });
+  const refused = await stuck.send(long("only", 1200));
+  assert.equal(refused.error, true);
+  assert.ok(stuck.requests().length < 5, `${stuck.requests().length} requests`);
+});
+
 test("with autoCompact off nothing compacts at any size and an overflow ends the turn; the compact command still runs one", async (t) => {
   covers(t, "compaction-triggers#auto-off", "compaction-triggers.autoCompact:off");
   const h = await harness(t, {

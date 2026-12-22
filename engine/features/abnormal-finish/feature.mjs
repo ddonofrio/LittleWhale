@@ -17,8 +17,9 @@ export default {
       kind: "number",
       min: 0,
       max: 20,
+      unlimited: true,
       label: "Retries of an empty reply",
-      help: "How many times a reply with no usable output (nothing written, or ended by the provider without a reason and with no answer) is discarded and asked for again at once, in one step. Counted apart from other failed requests. Past it, the turn ends with an error.",
+      help: "How many times a reply with no usable output (nothing written, or ended by the provider without a reason and with no answer) is discarded and asked for again at once, in one step. Counted apart from other failed requests. Past it, the turn ends with an error; no limit asks until a reply is usable or the turn is stopped.",
       presets: { littlewhale: 2, deepseek: 5, kilo: 2, unsloth: 0 },
       from: { deepseek: "EMPTY_RESPONSE in the default retryable codes, 5 retries shared with every failure", kilo: "INCOMPLETE_RESPONSE_RETRIES = 2", unsloth: "no retry" },
     },
@@ -47,7 +48,7 @@ export default {
   ],
   /**
    * The plugin's root row.
-   * @param {{ options: { emptyResponseRetries: number, reasoningOnlyAnswer: string } }} input
+   * @param {{ options: { emptyResponseRetries: number | null, reasoningOnlyAnswer: string } }} input
    */
   compile({ options }) {
     return { root: [{ id: "littlewhale-abnormal-finish", name: PLUGIN, config: { emptyResponseRetries: options.emptyResponseRetries, reasoningOnlyAnswer: options.reasoningOnlyAnswer } }] };

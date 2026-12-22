@@ -10,9 +10,9 @@ export const PLUGIN = new URL("./plugin.mjs", import.meta.url).href;
 
 /**
  * How many subagents DeepSeek Harness's own runtime lets one subagent tree run at once. The swarm's limits are
- * enforced by this feature, so the runtime's own limit is set past any swarm's (16 at the same time, 100 in all).
+ * enforced by this feature, and one of them may be none, so the runtime's own is the largest it takes.
  */
-export const RUNTIME_ACTIVE_LIMIT = 1000;
+export const RUNTIME_ACTIVE_LIMIT = Number.MAX_SAFE_INTEGER;
 
 /**
  * A note for the user when `subagentModel` names no model of the definition.
@@ -124,6 +124,7 @@ export default {
     { id: "not-launchable-refused", text: "Launching an agent the swarm does not list is refused with AGENT_NOT_LAUNCHABLE, and no session starts.", on: "scripted" },
     { id: "depth-limit", text: "An agent at the maximum depth is not offered the launch tool, and a call to it is refused.", on: "scripted" },
     { id: "serial-limit", text: "A launch past the swarm's limit in all is refused at once, even after the earlier subagents finished, and while others wait for a place.", on: "scripted" },
+    { id: "no-serial-limit", text: "A swarm with no limit in all launches as many subagents as its agents ask for, one after another.", on: "scripted" },
     { id: "fork-counts-own-launches", text: "A branch of a saved session counts against the swarm's limit in all only the subagents launched after its fork, not those of the conversation it was cut from.", on: "scripted" },
     { id: "parallel-limit-waits", text: "A launch past the swarm's limit at the same time waits for a place, starts once one ends, and returns its answer as if it had started at once; waiting launches start in the order they were made.", on: "scripted" },
     { id: "waiting-cancelled", text: "Stopping a caller's turn cancels the launches it waits to start: none of them runs.", on: "scripted" },

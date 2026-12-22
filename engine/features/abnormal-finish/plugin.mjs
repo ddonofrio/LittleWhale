@@ -22,7 +22,7 @@ const shown = (failure) => ({ code: failure?.code, message: String(failure?.mess
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ emptyResponseRetries: number, reasoningOnlyAnswer: string }} config
+ * @param {{ emptyResponseRetries: number | null, reasoningOnlyAnswer: string }} config
  */
 export async function apply(ctx, config) {
   const [{ appendPluginRecord }, { LlmError }] = await Promise.all([importDsh("core/session/lib/index.js"), importDsh("llm/llm/lib/index.js")]);

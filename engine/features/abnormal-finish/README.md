@@ -8,7 +8,7 @@ Handles a reply that ended without usable output: an empty reply is asked for ag
 
 | Option | Kind | `littlewhale` | `deepseek` | `kilo` | `unsloth` |
 |---|---|---|---|---|---|
-| `emptyResponseRetries` | number, 0 to 20 | 2 | 5 | 2 | 0 |
+| `emptyResponseRetries` | number, 0 to 20, or no limit | 2 | 5 | 2 | 0 |
 | `reasoningOnlyAnswer` | select: `accept`, `retry`, `promote` | `promote` | `accept` | `retry` | `promote` |
 
 ```js

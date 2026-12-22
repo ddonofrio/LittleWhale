@@ -104,7 +104,7 @@ const SWARM_FIELDS = {
   agents: { check: Array.isArray, what: 'a list of members, such as [{ "agent": "<agent folder>", "starts": true, "memory": { ... } }]' },
   launches: { check: isTextList, what: "a list of folders of version/agents/" },
   parallel: { check: Number.isInteger, what: "a whole number" },
-  serial: { check: Number.isInteger, what: "a whole number" },
+  serial: { check: (value) => value === null || Number.isInteger(value), what: "a whole number, or null for no limit" },
 };
 const NODE_FIELDS = {
   id: { check: isText, what: "the node's id: lower-case letters, digits and hyphens" },
@@ -425,7 +425,7 @@ export const LEVERS = [
     key: "swarm",
     lever: "A swarm's agents, which of them start with the node, their access to the swarm's memories, which may be launched, how many at once and in all.",
     shape: `\`{ "name": "...", "agents": [{ "agent": "<agent folder>", "starts": true, "memory": { ${MEMORY_IDS.map((id) => `"${id}": "<access>"`).join(", ")} } }], "launches": ["<agent folder>"], "parallel": 1, "serial": 4 }\`. An agent launches others only with the subagent tool, littlewhale/agents/subagent.json, among its tools.`,
-    limits: `access none, read, write or readwrite (dialogue: none or read); launches names agents of this swarm; at most ${LIMITS.agents} agents; parallel ${LIMITS.parallel.min} to ${LIMITS.parallel.max}; serial ${LIMITS.serial.min} to ${LIMITS.serial.max}.`,
+    limits: `access none, read, write or readwrite (dialogue: none or read); launches names agents of this swarm; at most ${LIMITS.agents} agents; parallel ${LIMITS.parallel.min} to ${LIMITS.parallel.max}; serial ${LIMITS.serial.min} to ${LIMITS.serial.max}, or null for no limit.`,
     read: (text, file) => readSwarmFile(file, text),
     write: json,
   },
@@ -724,7 +724,7 @@ export function startVersion({ workflow, harnesses, swarms, agents, prompts, age
         agents: members.map((member) => ({ agent: slugOfId.agents.get(member.agentId), starts: member.startOnLaunch === true, memory: structuredClone(member.memory) })),
         launches: swarm.subagents?.enabled ? swarm.subagents.agentIds.filter((agent) => members.some((member) => member.agentId === agent)).map((agent) => slugOfId.agents.get(agent)) : [],
         parallel: swarm.subagents?.parallel ?? LIMITS.parallel.default,
-        serial: swarm.subagents?.serial ?? LIMITS.serial.default,
+        serial: swarm.subagents?.serial === undefined ? LIMITS.serial.default : swarm.subagents.serial,
       },
     };
   }
@@ -1044,9 +1044,9 @@ export function checkVersion(version, { toolPaths, workflow, toolIds = new Map()
       if (!members.has(launch)) problems.push(`version/${file}: launches names "${launch}", which is no agent of this swarm.`);
     }
     for (const field of ["parallel", "serial"]) {
-      const { min, max } = LIMITS[field];
+      const { min, max, unlimited = false } = LIMITS[field];
       const value = swarm[field];
-      if (value < min || value > max) problems.push(`version/${file}: ${field} is ${value}; it takes a whole number from ${min} to ${max}.`);
+      if (value === null ? !unlimited : value < min || value > max) problems.push(`version/${file}: ${field} is ${value}; it takes a whole number from ${min} to ${max}${unlimited ? ", or null for no limit" : ""}.`);
     }
   }
   const usedAgents = new Set(Object.values(version.swarms).flatMap(({ swarm }) => swarm.agents.map((member) => member.agent)));

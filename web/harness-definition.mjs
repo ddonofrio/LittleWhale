@@ -330,7 +330,7 @@ export function harnessDefinition({ harness, swarms, agents, providers, prompts,
     agents: swarm.agents.filter((member) => members.some((agent) => agent.id === member.agentId)).map((member) => ({ agentId: member.agentId, startOnLaunch: member.startOnLaunch === true, ...(member.memory ? { memory: { ...member.memory } } : {}) })),
     switchModel: swarm.switchModel !== false,
     switchEffort: swarm.switchEffort !== false,
-    subagents: { enabled: swarm.subagents?.enabled === true, agentIds: [...(swarm.subagents?.agentIds ?? [])], parallel: swarm.subagents?.parallel ?? 1, serial: swarm.subagents?.serial ?? 4, stopOthers: swarm.subagents?.stopOthers === true },
+    subagents: { enabled: swarm.subagents?.enabled === true, agentIds: [...(swarm.subagents?.agentIds ?? [])], parallel: swarm.subagents?.parallel ?? 1, serial: swarm.subagents?.serial === undefined ? 4 : swarm.subagents.serial, stopOthers: swarm.subagents?.stopOthers === true },
     messaging: swarm.messaging !== false,
   }));
 

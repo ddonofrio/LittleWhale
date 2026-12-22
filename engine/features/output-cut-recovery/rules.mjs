@@ -145,7 +145,7 @@ function lineRepetitionDominated(text, length) {
  * @param {object} input
  * @param {{ text: string, reasoning: string, calls: number }} input.output  everything the step wrote so far, every attempt joined
  * @param {number} input.continued  continuations the step has used
- * @param {number} input.limit  `lengthContinuations`
+ * @param {number | null} input.limit  `lengthContinuations`; null for no limit
  * @param {string} input.answerContinuation  `prefill`, `message`, or `off`
  * @returns {{ kind: "thought" } | { kind: "answer", mode: "prefill" | "message" } | { kind: "stop", why: "calls" | "off" | "exhausted" | "echo" | "empty" }}
  */
@@ -154,7 +154,7 @@ export function decideCut({ output, continued, limit, answerContinuation }) {
   const answered = output.text.trim() !== "";
   if (!answered && !output.reasoning.trim()) return { kind: "stop", why: "empty" };
   if (limit === 0) return { kind: "stop", why: "off" };
-  if (continued >= limit) return { kind: "stop", why: "exhausted" };
+  if (limit !== null && continued >= limit) return { kind: "stop", why: "exhausted" };
   if (!answered) return { kind: "thought" };
   if (answerContinuation === "off") return { kind: "stop", why: "off" };
   if (isRepetitionDominated(output.text.trim())) return { kind: "stop", why: "echo" };

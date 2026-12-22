@@ -144,7 +144,7 @@ Features set fields of an agent's next model request with `littlewhale.request(a
 | `templateArguments` | an object; `null` removes a key | merged into `chat_template_kwargs`, such as `enable_thinking` |
 | `stop` | a string or a list of strings | `stop` |
 | `prefill` | a string | a last assistant message holding it, with `continue_final_message: true` and `add_generation_prompt: false` |
-| `maxTokens` | a whole number, 1 or more | the reply's limit, in `max_completion_tokens` when the request uses that name, else `max_tokens`; it replaces the limit the runtime's adapter wrote |
+| `maxTokens` | a whole number, 1 or more, or `null` for no limit | the reply's limit, in `max_completion_tokens` when the request uses that name, else `max_tokens`; it replaces the limit the runtime's adapter wrote, and `null` removes it. On a format the gateway does not rewrite, `null` leaves the adapter's limit, with no note |
 
 On an OpenAI Responses request (a route of `api` `openai`, `other`, or `azure` posting to `responses`; OpenAI's own API is called there, [compile](../compile/README.md)) the same fields mean the same thing in that format's own fields:
 
@@ -154,7 +154,7 @@ On an OpenAI Responses request (a route of `api` `openai`, `other`, or `azure` p
 | `dropTools` | removes `tools`, `tool_choice`, `parallel_tool_calls` |
 | `responseFormat` | `text.format`: `{ type }`, or `{ type: "json_schema", name, schema, description?, strict? }` from the `json_schema` object, beside any other key of `text` |
 | `sampling` | `temperature` and `top_p`; `topK`, `minP`, `presencePenalty`, `frequencyPenalty`, and `repetitionPenalty` are dropped, as the format has no field for them |
-| `maxTokens` | `max_output_tokens` |
+| `maxTokens` | `max_output_tokens`, removed by `null` |
 | `templateArguments`, `stop`, `prefill` | dropped: the format has no chat-template arguments, no stop sequences, and no way to continue an assistant message |
 
 Fields set for one request merge in the order set: a key set again replaces the earlier value and objects merge one level deep, so `sampling` and `templateArguments` from two features combine. A field the route's format cannot carry (any route that is neither Chat Completions nor Responses, and the fields above on Responses), and a value the transform cannot use, is left out, and a note says which and why: `The request field "toolChoice" was not sent: the request offers no tools.` Other fields are left to the transforms that read them.

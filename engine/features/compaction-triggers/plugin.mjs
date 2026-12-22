@@ -3,7 +3,8 @@
 // - before every request (`agent/pre-step`, prepended, before the rest of the chain), when the measurement is over the
 //   threshold, or the serialized request over `maxRequestBytes`, or the last reply was a thought the window cut;
 // - on a provider's context-overflow error before any output (`agent/request-error`), compacting with no tail but
-//   the current user message and re-sending the step, at most `overflowRetries` times a turn;
+//   the current user message and re-sending the step, at most `overflowRetries` times a turn, or, with no limit,
+//   while each compaction leaves the prompt smaller than the one before;
 // - on a model switch (`agent/request`), against the new model's window;
 // - on the `compact` command, once, even below the threshold, while the agent is idle.
 // How many compactions a turn may run and what happens when the prompt still cannot fit are the
@@ -42,17 +43,17 @@ export async function apply(ctx, config) {
   const [{ LlmError, createUserMessage }, { appendPluginRecord }] = await Promise.all([importDsh("llm/llm/lib/index.js"), importDsh("core/session/lib/index.js")]);
   const budget = ctx.littlewhaleTokenBudget;
   const optionsOf = agentOptions(ctx, config.table);
-  /** Per agent id: the turn counted, its overflow re-sends, whether output streamed, a forced compaction pending. */
+  /** Per agent id: the turn counted, its overflow re-sends, the step last re-sent and its prompt then, whether output streamed, a forced compaction pending. */
   const states = new Map();
   const stateOf = (agent) => {
     const id = String(agent.id);
     let state = states.get(id);
-    if (!state) states.set(id, (state = { turn: null, overflows: 0, wrote: false, reasoning: false, answered: false, usage: null, cut: false, pending: null }));
+    if (!state) states.set(id, (state = { turn: null, overflows: 0, resent: null, wrote: false, reasoning: false, answered: false, usage: null, cut: false, pending: null }));
     return state;
   };
   const turnOf = (agent, turn) => {
     const state = stateOf(agent);
-    if (state.turn !== turn) Object.assign(state, { turn, overflows: 0 });
+    if (state.turn !== turn) Object.assign(state, { turn, overflows: 0, resent: null });
     return state;
   };
 
@@ -98,13 +99,14 @@ export async function apply(ctx, config) {
     let ran = 0;
     let after = measured;
     let last = null;
+    let stuck = false;
     const initial = measured;
     // Reliefs that need no model call run first, before any turn is summarized or dropped; a prompt they bring under
     // the threshold is not compacted unless the compaction was asked for.
     const relief = { reason, turn, step, signal, entering, limits, threshold };
     if (await relieveFirst(agent, relief)) after = budget.measure(agent, { entering }).measured;
     while (forced || after > threshold) {
-      if (caps ? !caps.allow(agent, turn) : ran >= 1) break;
+      if (caps ? !caps.allow(agent, turn, stuck) : ran >= 1) break;
       caps?.count(agent, turn);
       // A forced compaction with no target of its own frees all it can, as the compact command does.
       last = await compaction.compact(agent, { reason, turn, step, signal, threshold, target: target ?? (forced ? 0 : undefined), forced, tailZero: reason === "overflow", entering, route });
@@ -114,8 +116,11 @@ export async function apply(ctx, config) {
         if (reason !== "overflow" && reason !== "model-switch") warn(agent, `context compaction failed: ${last.error}`);
       }
       if (!last.changed) break;
+      const previous = after;
       after = last.after;
       if (await relieveAfter(agent, relief)) after = budget.measure(agent, { entering }).measured;
+      // The first compaction is measured against the provider's count, the later ones against the same estimate.
+      stuck = ran > 1 && after >= previous;
       forced = false;
       target = undefined;
     }
@@ -198,7 +203,7 @@ export async function apply(ctx, config) {
       const stop = () => {
         throw new LlmError(failure.message, OVERFLOW_ERROR_CODE);
       };
-      if (state.overflows >= options.overflowRetries || !ctx.get("littlewhaleCompaction")) stop();
+      if ((options.overflowRetries !== null && state.overflows >= options.overflowRetries) || !ctx.get("littlewhaleCompaction")) stop();
       state.overflows += 1;
       const limits = await budget.limits(agent, undefined, signal);
       const measured = budget.measure(agent).measured;
@@ -206,6 +211,9 @@ export async function apply(ctx, config) {
       record(agent.session, { kind: "overflow", turn, step, attempt: state.overflows, message: failure.message });
       const outcome = await relieve(agent, { reason: "overflow", turn, step, signal, forced: true, target: refitTarget(failure.message, measured), limits, threshold, measured });
       if (!outcome.ran || !outcome.last?.changed) stop();
+      // With no limit, a step whose prompt no longer gets smaller would be re-sent forever.
+      if (options.overflowRetries === null && state.resent?.step === step && outcome.after >= state.resent.after) stop();
+      state.resent = { step, after: outcome.after };
       return { kind: "retry" };
     },
     { prepend: true },

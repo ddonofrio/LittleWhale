@@ -152,6 +152,14 @@ test("the largest number of continuations is accepted and a cut answer is contin
   assert.deepEqual([answer.reason, answer.text], ["completed", "Half."]);
 });
 
+test("with no limit a cut answer is continued as many times as it is cut, and a cut thought is still retried with thinking off", async (t) => {
+  covers(t, "output-cut-recovery.lengthContinuations:unlimited");
+  const h = await cut(t, { options: { lengthContinuations: null }, script: [say("", { reasoning: "Thinking.", finish: "length" }), ...Array.from({ length: 12 }, (_, index) => say(`${index} `, { finish: "length" })), say("end.")] });
+  const answer = await h.send("Count.");
+  assert.deepEqual([answer.reason, answer.text], ["completed", "0 1 2 3 4 5 6 7 8 9 10 11 end."]);
+  assert.equal(h.requests()[1].body.chat_template_kwargs?.enable_thinking, false);
+});
+
 test("continuations stay inside the cut step, so the step limit counts it once", async (t) => {
   covers(t, "output-cut-recovery#steps-not-counted");
   const h = await cut(t, {

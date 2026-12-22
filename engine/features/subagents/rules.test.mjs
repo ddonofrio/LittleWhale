@@ -48,6 +48,11 @@ test("a launch is admitted, or refused in order: disabled, not launchable, depth
   assert.deepEqual(admitLaunch(swarm(), run({ launched: 3, running: 9 })), { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(3) });
 });
 
+test("a swarm with no limit in all admits a launch however many it made, and one past those at the same time still waits", () => {
+  assert.deepEqual(admitLaunch(swarm({ serial: null }), run({ launched: 100_000 })), { ok: true, wait: false });
+  assert.deepEqual(admitLaunch(swarm({ serial: null }), run({ launched: 100_000, running: 2 })), { ok: true, wait: true });
+});
+
 test("a launch into a full swarm waits its turn instead of being refused", () => {
   assert.deepEqual(admitLaunch(swarm(), run({ running: 2 })), { ok: true, wait: true });
   assert.deepEqual(admitLaunch(swarm(), run({ running: 5 })), { ok: true, wait: true });

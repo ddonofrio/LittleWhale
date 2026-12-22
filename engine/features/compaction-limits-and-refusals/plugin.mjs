@@ -62,8 +62,14 @@ export async function apply(ctx, config) {
   }
 
   ctx.provide("littlewhaleCompactionLimits", {
-    /** Whether an agent's turn may compact once more. */
-    allow: (agent, turn) => countOf(agent, turn) < optionsOf(agent).compactionAttempts,
+    /**
+     * Whether an agent's turn may compact once more. With no limit it may while compacting helps: `stuck` says the
+     * latest compaction left the prompt no smaller than the one before it.
+     */
+    allow(agent, turn, stuck = false) {
+      const limit = optionsOf(agent).compactionAttempts;
+      return limit === null ? !stuck : countOf(agent, turn) < limit;
+    },
     /** Count one compaction of an agent's turn. */
     count(agent, turn) {
       counts.set(String(agent.id), { turn, count: countOf(agent, turn) + 1 });
@@ -86,7 +92,7 @@ export async function apply(ctx, config) {
         ctx.littlewhale.emit("notice", { level: "warn", feature: "compaction-limits-and-refusals", text: `${budget.agentName(agent)}: the prompt (${after} tokens) is still over the budget (${limits.budget}); it is sent anyway.` });
         return;
       }
-      const text = policy === "stopWithError" ? exhaustedText(options.compactionAttempts) : describeOversize(after, limits.window, adviceFor(agent, input));
+      const text = policy === "stopWithError" ? exhaustedText(options.compactionAttempts ?? input.attempts) : describeOversize(after, limits.window, adviceFor(agent, input));
       record(agent.session, { kind: policy === "stopWithError" ? "exhausted" : "refused", turn, reason, after, budget: limits.budget, text });
       throw new LlmError(text, CANNOT_FIT_CODE);
     },

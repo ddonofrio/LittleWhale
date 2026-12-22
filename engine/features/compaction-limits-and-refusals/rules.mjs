@@ -54,7 +54,7 @@ const TOOL_ALIASES = { write: "edit_file", edit: "edit_file", apply_patch: "edit
  * @returns {string}
  */
 export function exhaustedText(attempts) {
-  return `Compaction exhausted: context still exceeds model limits after ${attempts} attempts. Start a new session to continue.`;
+  return `Compaction exhausted: context still exceeds model limits after ${attempts} attempt${attempts === 1 ? "" : "s"}. Start a new session to continue.`;
 }
 
 /**

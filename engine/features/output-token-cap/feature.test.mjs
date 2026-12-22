@@ -7,7 +7,7 @@ test("the output-token-cap feature is a sound declaration", () => {
   assert.deepEqual(problemsOfFeature(feature), []);
 });
 
-test("the presets cap replies at 8192 for littlewhale and unsloth, 32000 for kilo, and the model's limit for deepseek", () => {
+test("the presets cap replies at 8192 for littlewhale and unsloth, 32000 for kilo, and set no limit for deepseek", () => {
   assert.deepEqual(feature.options[0].presets, { littlewhale: 8192, deepseek: null, kilo: 32000, unsloth: 8192 });
 });
 

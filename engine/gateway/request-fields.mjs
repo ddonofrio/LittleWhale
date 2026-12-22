@@ -142,7 +142,12 @@ const APPLY = {
     return null;
   },
   maxTokens(body, value) {
-    if (!Number.isInteger(value) || value < 1) return `it must be a whole number of tokens, 1 or more, and it is ${JSON.stringify(value)}`;
+    if (value === null) {
+      delete body.max_completion_tokens;
+      delete body.max_tokens;
+      return null;
+    }
+    if (!Number.isInteger(value) || value < 1) return `it must be a whole number of tokens, 1 or more, or null to send no limit, and it is ${JSON.stringify(value)}`;
     // The runtime's adapter writes one of the two names, by provider; the limit goes where it wrote it.
     if (body.max_completion_tokens !== undefined) body.max_completion_tokens = value;
     if (body.max_tokens !== undefined || body.max_completion_tokens === undefined) body.max_tokens = value;
@@ -205,7 +210,11 @@ const APPLY_RESPONSES = {
   stop: () => NOT_IN_RESPONSES("stop sequences"),
   prefill: () => NOT_IN_RESPONSES("way to continue an assistant message"),
   maxTokens(body, value) {
-    if (!Number.isInteger(value) || value < 1) return `it must be a whole number of tokens, 1 or more, and it is ${JSON.stringify(value)}`;
+    if (value === null) {
+      delete body.max_output_tokens;
+      return null;
+    }
+    if (!Number.isInteger(value) || value < 1) return `it must be a whole number of tokens, 1 or more, or null to send no limit, and it is ${JSON.stringify(value)}`;
     body.max_output_tokens = value;
     return null;
   },
@@ -230,6 +239,8 @@ export function applyRequestFields(body, fields, { format, api = "openai" }) {
   for (const [field, value] of Object.entries(fields ?? {})) {
     if (!Object.hasOwn(APPLY, field) || value === undefined) continue;
     if (!rules) {
+      // No limit on the reply asks for nothing: such a format keeps the adapter's, which it may require.
+      if (field === "maxTokens" && value === null) continue;
       drop(field, `the provider speaks "${api}", a format the gateway does not rewrite`);
       continue;
     }

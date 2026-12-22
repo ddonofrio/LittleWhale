@@ -22,7 +22,11 @@ export const MEMORY_TYPES = [
 
 export const ACCESS_LABELS = { none: "None", read: "Read", write: "Write", readwrite: "Read & Write" };
 
-export const LIMITS = { name: 80, agents: 32, parallel: { min: 1, max: 16, default: 1 }, serial: { min: 1, max: 100, default: 4 } };
+/**
+ * The ranges of a swarm's numbers. `serial`, the launches in all, may also be null: no limit (`unlimited`, as a
+ * harness option's number may be). `parallel` always has one, since a launch past it waits and is not refused.
+ */
+export const LIMITS = { name: 80, agents: 32, parallel: { min: 1, max: 16, default: 1 }, serial: { min: 1, max: 100, unlimited: true, default: 4 } };
 
 // The tool library file behind each capability: one tool per job (tools/consolidation.json). Planning is DeepSeek
 // Harness's todo list; the rest are LittleWhale's.
@@ -98,7 +102,8 @@ export function normalizeSwarm(value, knownAgentIds) {
   };
 }
 
-function within(n, { min, max }) {
+function within(n, { min, max, unlimited = false }) {
+  if (n === null) return unlimited;
   return Number.isInteger(n) && n >= min && n <= max;
 }
 
@@ -112,6 +117,9 @@ function toMemory(value = {}) {
   }
   return memory;
 }
+
+/** How many subagents a swarm launches in all, in words. */
+export const launchesInAll = (serial) => (serial === null ? "no limit in all" : `${serial} in all`);
 
 /** Whether an agent of the swarm may "read" or "write" one of its memories. */
 export function hasAccess(swarm, agentId, memoryType, operation) {

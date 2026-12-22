@@ -332,7 +332,7 @@ test("a text over its limit is refused, the limit named", () => {
   version.swarms.planning.swarm.serial = 0;
   assert.deepEqual(checkVersion(version, context()), [
     "version/swarms/planning/swarm.json: parallel is 17; it takes a whole number from 1 to 16.",
-    "version/swarms/planning/swarm.json: serial is 0; it takes a whole number from 1 to 100.",
+    "version/swarms/planning/swarm.json: serial is 0; it takes a whole number from 1 to 100, or null for no limit.",
     "version/agents/planner/agent.json: toolDescription has 1,240 characters; the limit is 1,000.",
     'version/agents/planner/agent.json: effort is "extreme"; it takes null or one of none, minimal, low, medium, high, xhigh, max.',
     "version/agents/reader/prompt.md has 200,001 characters; the limit is 200,000.",
@@ -509,6 +509,17 @@ test("another swarm of another harness changed applies to that swarm alone", () 
   assert.deepEqual(result.swarms[1].subagents, { enabled: true, agentIds: [READER], parallel: 1, serial: 8, stopOthers: false });
   assert.deepEqual(result.swarms[0], items().swarms[0]);
   assert.deepEqual(result.touched.swarms, [WRITING_SWARM]);
+});
+
+test("a swarm with no launch limit in all goes into a version and back as null", () => {
+  const given = items();
+  given.swarms[1] = { ...given.swarms[1], subagents: { ...given.swarms[1].subagents, serial: null } };
+  const version = startVersion({ ...given, prompts: LIBRARY, agentId: LEAD, effort: "low" });
+  assert.equal(version.swarms.writing.swarm.serial, null);
+  const changed = start();
+  changed.swarms.planning.swarm.serial = null;
+  assert.deepEqual(checkVersion(changed, context()), []);
+  assert.equal(applied(changed).swarms[0].subagents.serial, null);
 });
 
 test("a harness node added between two, with a harness, swarm and agent of its own, and the arrows rewired", () => {

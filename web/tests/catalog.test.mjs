@@ -79,13 +79,50 @@ const BOARD_TEAM = [
 // whose git folder they may not change.
 const READS_ONLY = "os-sandbox.gitReadOnly";
 
+// The execution limits Mini Coder's harness sets to no limit.
+const MINI_CODER_FREE = [
+  "step-limit.maxSteps",
+  "tool-call-caps.maxFruitlessSteps",
+  "text-tool-calls.maxTextCallsPerStep",
+  "malformed-call-breaker.malformedCallLimit",
+  "output-token-cap.maxOutputTokens",
+  "output-cut-recovery.lengthContinuations",
+  "abnormal-finish.emptyResponseRetries",
+  "model-request-retry.modelRetries",
+  "model-request-retry.retryAfterMaxMs",
+  "stream-timeouts.stallRetries",
+  "offline-wait.offlineWait",
+  "compaction-triggers.overflowRetries",
+  "compaction-limits-and-refusals.compactionAttempts",
+  "process-environment.cpuSeconds",
+  "goal-mode.goalMaxRounds",
+  "goal-mode.goalStallRounds",
+  "scheduling.maxWakeupsPerSession",
+  "scheduling.unattendedRunTimeoutSeconds",
+];
+
 // What each of LittleWhale's own harnesses changes from the LittleWhale preset, and why (docs/agents.md, "Mini
 // Coder"). A harness not listed here is not checked against the preset.
 const OWN_CHANGES = {
-  // A conversation's turns run longer than the preset's 30 tool rounds. A tool call may last an hour, long enough for a
-  // collaborator's whole turn, and a reply may hold a whole file. The swarm memory is off: it is kept by swarm id
-  // across runs, so it would carry one project's notes into another's.
-  "Mini Coder": ["step-limit.maxSteps", "tool-call-timeout.toolTimeout", "output-token-cap.maxOutputTokens", "memory.memoryMode", "swarm-shared-state.memoryNotices"],
+  // It works for hours unattended, so nothing that ends, refuses, or cuts the work by a count or by elapsed time has a
+  // value (MINI_CODER_FREE). A single tool call may last an hour (a launch is no such call: it has no limit), and an
+  // answer that never starts or falls silent is asked for again after an hour, so that neither hangs an agent forever. A thought is as long as the model makes it. The lead
+  // has one tool to work with, the launch, so it is never taken away. Receipts for old arguments are off: the token budget
+  // subtracts their saving twice (tool-argument-elision's README, Limits), so in a long turn the context would fill
+  // unseen; the checkpoint frees the same room. The swarm memory is off: it is kept by swarm id across
+  // runs, so it would carry one project's notes into another's.
+  "Mini Coder": [
+    ...MINI_CODER_FREE,
+    "tool-call-caps.toolCaps",
+    "reasoning.windowThinkingBudget",
+    "repeated-calls.repeatIgnore",
+    "tool-argument-elision.elideToolArguments",
+    "tool-call-timeout.toolTimeout",
+    "stream-timeouts.firstTokenTimeout",
+    "stream-timeouts.stallTimeout",
+    "memory.memoryMode",
+    "swarm-shared-state.memoryNotices",
+  ],
   // The teams whose agents commit run git with LittleWhale as the committer (process-environment extraEnv): their
   // private home has no git identity, and the author is the one each call's first message names.
   ...Object.fromEntries(["Developer", "QA", "Documentation", "Merge"].map((name) => [name, [...BOARD_TEAM, "process-environment.extraEnv"]])),
@@ -189,6 +226,19 @@ test("a vendor harness holds its project's preset, with only the changes its var
       `${harness.name}: what differs from the ${preset} preset`,
     );
   }
+});
+
+test("Mini Coder has no execution limit: its swarm launches as many subagents as it needs, and no agent of its harness has a limit of its own", () => {
+  const swarm = swarms.find((item) => item.name === "Mini Coder");
+  assert.equal(swarm.subagents.serial, null);
+  assert.equal(swarm.subagents.parallel, 1, "one at a time: another launch waits, and is not refused");
+  const { options, agentOptions } = harnesses.find((item) => item.name === "Mini Coder");
+  for (const path of MINI_CODER_FREE) {
+    const [feature, option] = path.split(".");
+    assert.equal(options[feature][option], null, path);
+    for (const [agentId, own] of Object.entries(agentOptions)) assert.equal(own[feature]?.[option], undefined, `${agentId}: ${path}`);
+  }
+  assert.deepEqual(options["tool-call-caps"].toolCaps, []);
 });
 
 test("a workflow is kept as saved, and its harnesses exist", () => {

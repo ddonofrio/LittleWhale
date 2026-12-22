@@ -130,7 +130,7 @@ The tools and options above are only accepted once a family lists `read`, `grep`
 | `swarms[].subagents.enabled`, `stopOthers` | `true` or `false` | `false` |
 | `swarms[].subagents.agentIds` | Agents of this swarm | Repeats kept once; the swarm's first agent when empty |
 | `swarms[].subagents.parallel` | An integer from 1 to 16 | `1` |
-| `swarms[].subagents.serial` | An integer from 1 to 100 | `4` |
+| `swarms[].subagents.serial` | An integer from 1 to 100, or `null` for no limit | `4` |
 | other swarm, swarm agent, or subagents fields | A problem | |
 | `options` | `{ <feature id>: { <option id>: value } }`. An unknown feature or option is a problem; a value outside the option's kind and range is a problem naming what is allowed | Every option left out takes the preset's value |
 | `agentOptions` | `{ <agent id>: { <feature id>: { <option id>: value } } }`. The agent must exist, and the option must be declared `perAgent: true` | Kept as given |

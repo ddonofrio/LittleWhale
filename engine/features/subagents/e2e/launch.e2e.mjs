@@ -184,6 +184,21 @@ test("a launch past the swarm's limit in all is refused, though the earlier suba
   assert.equal(h.requests("coder").length, 2);
 });
 
+test("a swarm with no limit in all launches past the most a number allows, one fresh subagent after another", async (t) => {
+  covers(t, "subagents#no-serial-limit");
+  const launches = 105;
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "coder" }],
+    swarm: { subagents: { ...SUBAGENTS, serial: null } },
+    script: { lead: [...Array.from({ length: launches }, () => launch()), say("Done.")], coder: Array.from({ length: launches }, (_, index) => say(`Answer ${index + 1}.`)) },
+  });
+  const answer = await h.send("Go.");
+  assert.equal(answer.text, "Done.");
+  assert.equal(coderSessions(h).length, launches);
+  assert.match(resultAt(h, launches), /<task id="coder-105" state="completed">\n<task_result>\nAnswer 105\./);
+});
+
 test("a branch counts only the subagents launched after its fork", async (t) => {
   covers(t, "subagents#fork-counts-own-launches");
   const h = await harness(t, {
@@ -474,14 +489,14 @@ function launchResultOf(h, letter) {
   return events.find((event) => event.type === "tool/result" && event.data?.message?.toolCallId === called?.data?.callId);
 }
 
-test("under a time limit, a launch that waited counts the limit from its start: two subagents that each take most of it both answer", async (t) => {
-  covers(t, "tool-call-timeout#limit-counts-own-work", "subagents#parallel-limit-waits");
+test("under a time limit on tool calls, a launch never times out: a subagent that works past it answers, and so does one that waited for its place first", async (t) => {
+  covers(t, "tool-call-timeout#delegated-work-unlimited", "subagents#parallel-limit-waits");
   const h = await harness(t, {
     features: [...FEATURES, "tool-call-timeout"],
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
     swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
-    options: { "tool-call-timeout": { toolTimeout: 3 } },
-    script: { lead: [calls([batched("a"), batched("b")]), say("Done.")], coder: [say("First.", { until: takes(2000) }), say("Second.", { until: takes(2000) })] },
+    options: { "tool-call-timeout": { toolTimeout: 1 } },
+    script: { lead: [calls([batched("a"), batched("b")]), say("Done.")], coder: [say("First.", { until: takes(2500) }), say("Second.", { until: takes(2500) })] },
   });
   await h.send("Go.");
   const results = toolResults(h.requests()[1]).map((item) => item.text);
@@ -491,23 +506,17 @@ test("under a time limit, a launch that waited counts the limit from its start: 
   ]);
 });
 
-test("under a time limit, a subagent that runs past it after waiting for its place times out, the limit counted from its start", async (t) => {
-  covers(t, "tool-call-timeout#limit-counts-own-work", "tool-call-timeout#times-out");
+test("under a time limit on tool calls, a continued subagent that works past it answers too", async (t) => {
+  covers(t, "tool-call-timeout#delegated-work-unlimited");
   const h = await harness(t, {
     features: [...FEATURES, "tool-call-timeout"],
     agents: [{ tools: ["subagent"] }, { id: "coder" }],
-    swarm: { subagents: { ...SUBAGENTS, parallel: 1 } },
-    options: { "tool-call-timeout": { toolTimeout: 3 } },
-    script: { lead: [calls([batched("a"), batched("b")]), say("Done.")], coder: [say("First.", { until: takes(2000) }), say("Too slow.", { until: takes(20_000) })] },
+    swarm: { subagents: SUBAGENTS },
+    options: { "tool-call-timeout": { toolTimeout: 1 } },
+    script: { lead: [launch(), call("subagent", { task_id: "coder-1", prompt: "Go on." }), say("Done.")], coder: [say("First."), say("Went on.", { until: takes(2500) })] },
   });
-  const started = Date.now();
   await h.send("Go.");
-  const elapsed = Date.now() - started;
-  const [first, second] = toolResults(h.requests()[1]).map((item) => item.text);
-  assert.match(first, /state="completed"[\s\S]*First\./);
-  assert.equal(second, "Error: tool call timed out after 3000ms");
-  assert.equal(launchResultOf(h, "b").data.error.code, "TOOL_TIMEOUT");
-  assert.ok(elapsed >= 2000 + 3000, `the second launch timed out ${elapsed} ms after the first launch, before its own limit had passed since its start`);
+  assert.match(resultAt(h, 2), /state="completed"[\s\S]*Went on\./);
 });
 
 test("under a time limit, a caller stopped while its launch waits for a place ends that launch as aborted, not timed out", async (t) => {

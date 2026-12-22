@@ -30,6 +30,20 @@ test("a turn runs at most compactionAttempts compactions", async (t) => {
   assert.ok(compactions(ten).length > 3, `${compactions(ten).length} compactions`);
 });
 
+test("with no limit a turn compacts whenever it needs to, and a prompt no compaction makes smaller is still decided at once", async (t) => {
+  covers(t, "compaction-limits-and-refusals.compactionAttempts:unlimited", "compaction-limits-and-refusals#no-attempts-cap");
+  const files = Object.fromEntries(Array.from({ length: 24 }, (_, index) => [`f${index}.txt`, "r".repeat(2000)]));
+  const script = [...Object.keys(files).map((file) => call("read", { file_path: file })), say("Read them all.")];
+  // The checkpoint strategy, which also drops the older tool exchanges of the turn in progress.
+  const checkpoint = { "compaction-strategy": { compactionStrategy: "checkpoint" } };
+  const features = [...FEATURES, "checkpoint-reset"];
+  const h = await harness(t, { features, agents: [smallAgent({ tools: ["read"] })], files, options: contextOptions({ ...checkpoint, "compaction-limits-and-refusals": { compactionAttempts: null, whenContextCannotFit: "refuseWithAdvice" } }, features), script });
+  assert.equal((await h.send("Read the files.")).text, "Read them all.");
+  assert.ok(compactions(h).length > 10, `${compactions(h).length} compactions in one turn`);
+  const huge = await harness(t, { features: FEATURES, agents: [smallAgent()], options: options({ whenContextCannotFit: "stopWithError", compactionAttempts: null }), script: [say("Never.")] });
+  assert.match((await huge.send(long("huge", 8000))).text, /Compaction exhausted: context still exceeds model limits after \d+ attempts?\./);
+});
+
 test("refuseWithAdvice ends the turn with Unsloth Studio's advice naming the message just sent", async (t) => {
   covers(t, "compaction-limits-and-refusals#refuse-with-advice", "compaction-limits-and-refusals.whenContextCannotFit:refuseWithAdvice");
   const h = await harness(t, { features: FEATURES, agents: [smallAgent()], options: options({ whenContextCannotFit: "refuseWithAdvice" }), script: [say("Never.")] });

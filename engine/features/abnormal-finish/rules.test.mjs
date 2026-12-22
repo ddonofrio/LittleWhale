@@ -43,6 +43,7 @@ test("the finish is rewritten with this feature's codes", () => {
 test("an empty reply is retried while retries are left; the filter ends; other failures pass", () => {
   assert.deepEqual(decide({ code: EMPTY_CODE }, 0, 2), { kind: "retry", retry: 1 });
   assert.deepEqual(decide({ code: EMPTY_CODE }, 2, 2), { kind: "give-up" });
+  assert.deepEqual(decide({ code: EMPTY_CODE }, 5000, null), { kind: "retry", retry: 5001 }, "no limit never gives up");
   assert.deepEqual(decide({ code: CONTENT_FILTER_CODE }, 0, 2), { kind: "end" });
   assert.deepEqual(decide({ code: "TRANSPORT" }, 0, 2), { kind: "pass" });
 });

@@ -8,14 +8,14 @@ Picks up a reply cut by its token limit. A thought cut before any answer is retr
 
 | Option | Kind | `littlewhale` | `deepseek` | `kilo` | `unsloth` |
 |---|---|---|---|---|---|
-| `lengthContinuations` | number, 0 to 10: continuations per step | 2 | 0 | 0 | 2 |
+| `lengthContinuations` | number, 0 to 10, or no limit: continuations per step | 2 | 0 | 0 | 2 |
 | `answerContinuation` | select: `prefill`, `message`, `off` | `message` | `off` | `off` | `prefill` |
 
 ```js
 options: { "output-cut-recovery": { lengthContinuations: 2, answerContinuation: "prefill" } }
 ```
 
-`prefill` sends the partial answer as the last assistant message to continue (`continue_final_message`), for servers that take it; `message` sends it followed by the user message `Continue exactly where you stopped.`; `off` leaves a cut answer as it is. A cut thought is retried under every value while `lengthContinuations` is above 0.
+`prefill` sends the partial answer as the last assistant message to continue (`continue_final_message`), for servers that take it; `message` sends it followed by the user message `Continue exactly where you stopped.`; `off` leaves a cut answer as it is. A cut thought is retried under every value while `lengthContinuations` is not 0. With no limit, an answer is continued while its continuation fits in the window, and a thought is retried until the model acts.
 
 Texts, from [`rules.mjs`](rules.mjs): the thought's progress (`Where I had got to:` and the last 600 characters) and the act-now message, Unsloth Studio's; the warnings `The model hit its output limit, so this response may be incomplete.` and its reasoning variant, Kilo Code's; after the retries of a thought, Unsloth Studio's thinking-exhausted message (the window was full) or cap-spent message (the reply's cap was spent), as a notice and as the turn's answer.
 

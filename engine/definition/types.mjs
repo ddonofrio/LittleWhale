@@ -105,7 +105,7 @@
  * @property {boolean} enabled
  * @property {string[]} agentIds  the swarm's agents that can be launched
  * @property {number} parallel  subagents running at the same time
- * @property {number} serial  subagents the swarm launches in all
+ * @property {number | null} serial  subagents the swarm launches in all; null for no limit
  * @property {boolean} stopOthers  whether an agent may stop subagents it did not launch
  */
 

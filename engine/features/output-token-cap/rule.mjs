@@ -16,17 +16,20 @@ export const MIN_REPLY_TOKENS = 1;
 export const FALLBACK_ESTIMATOR = "plain";
 
 /**
- * The reply's cap: the option, or the model's own limit when the option is the model limit (null) or above it, and
- * never more than the room the prompt leaves.
- * @param {{ option: number | null, modelLimit: number | null, room: number | null }} input
- *   `option`: maxOutputTokens, null for the model's limit; `modelLimit`: the model's declared output limit, null
- *   when none is declared; `room`: tokens the prompt leaves in the window, null when the window is unknown
- * @returns {number | null}  null when nothing bounds the reply: the adapter's own limit then stands
+ * The reply's cap: the option, or the model's own limit when that is lower, and never more than the room the prompt
+ * leaves. With no option, a server no catalog describes is asked for none: it writes until the model ends. A model
+ * of a catalog's provider is then asked for the limit its maker publishes, since such an API gives a request that
+ * names none a lower default of its own.
+ * @param {{ option: number | null, modelLimit: number | null, catalog?: boolean, room: number | null }} input
+ *   `option`: maxOutputTokens, null for no limit; `modelLimit`: the model's declared output limit, null when none is
+ *   declared; `catalog`: whether a catalog describes the model's provider; `room`: tokens the prompt leaves in the
+ *   window, null when the window is unknown
+ * @returns {number | null}  null when nothing bounds the reply: the request then carries no limit
  */
-export function capOf({ option, modelLimit, room }) {
-  // No ceiling of the user's or the model's: the room alone does not replace the adapter's limit.
-  if (!Number.isFinite(option) && !Number.isFinite(modelLimit)) return null;
-  const limits = [option, modelLimit, room].filter((value) => Number.isFinite(value));
+export function capOf({ option, modelLimit, catalog = false, room }) {
+  const own = option === null && !catalog ? null : modelLimit;
+  if (!Number.isFinite(option) && !Number.isFinite(own)) return null;
+  const limits = [option, own, room].filter((value) => Number.isFinite(value));
   return Math.max(MIN_REPLY_TOKENS, Math.floor(Math.min(...limits)));
 }
 

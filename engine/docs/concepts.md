@@ -54,7 +54,7 @@ An agent's `tools` lists tool ids from the [tool library](../../tools/README.md)
 
 ### Swarms
 
-`swarms` groups the agents. Each swarm lists its `agents`, each `{ agentId, startOnLaunch, memory }`: whether it starts with the node, and what it may read and write of the swarm's shared memory (`fullContext`, `compactedContext`, `episodic`, `plans`, `dialogue`). Its other fields say what its agents may do with each other: `switchModel` and `switchEffort` (change their own model or reasoning effort), `messaging` (message each other), and `subagents` (`enabled`, which `agentIds` may be launched, how many run at once, `parallel`, and in all, `serial`, and whether a launched agent may stop others, `stopOthers`).
+`swarms` groups the agents. Each swarm lists its `agents`, each `{ agentId, startOnLaunch, memory }`: whether it starts with the node, and what it may read and write of the swarm's shared memory (`fullContext`, `compactedContext`, `episodic`, `plans`, `dialogue`). Its other fields say what its agents may do with each other: `switchModel` and `switchEffort` (change their own model or reasoning effort), `messaging` (message each other), and `subagents` (`enabled`, which `agentIds` may be launched, how many run at once, `parallel`, and in all, `serial`, `null` for no limit, and whether a launched agent may stop others, `stopOthers`).
 
 ### Options
 

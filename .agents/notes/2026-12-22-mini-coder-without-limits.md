@@ -1,0 +1,16 @@
+# Mini Coder works without execution limits
+
+Mini Coder is meant for jobs that run unattended for many hours, with a fresh subagent for every need, on a local server where tokens cost nothing. The counts and times it shipped with ([its entry](2026-12-22-mini-coder.md)) ended such a job. A setting that ends, refuses, or cuts the work by a count or by elapsed time was given no limit; permissions, concurrency (one subagent at a time, a further launch waits), and a reaction that only gives the turn back to the agent stayed, such as the time limit of a shell command (a minute, or up to ten when the agent asks).
+
+Where the platform forced a maximum, it now takes `null`, which was already an option's word for no limit:
+
+- A swarm's launches in all (`subagents.serial`), in the [saved swarm](../../web/public/swarm.js), its form, a training's version, the [definition](../../engine/definition/README.md), and the [launch rule](../../engine/features/subagents/README.md). The launch tool speaks of the limit only to an agent whose swarm has one. DeepSeek Harness's own ceiling on running subagents was set to the largest it takes.
+- `compactionAttempts`, `overflowRetries`, `emptyResponseRetries`, and `lengthContinuations`. Without a count, compacting stops when it leaves the prompt no smaller, so it cannot loop.
+- [Reply length](../../engine/features/output-token-cap/README.md): no limit used to leave the limit DeepSeek Harness's adapter invents, or the one a model's listing declares. A provider without a catalog is now sent none; the gateway's `maxTokens` field takes `null` to remove it. A catalog's provider is still sent the model's own limit, as its API has a lower default.
+- A subagent launch or continuation is never [timed out](../../engine/features/tool-call-timeout/README.md), in any harness. Before, its limit was counted from when the subagent started, and an hour cut a collaborator's work.
+
+[Mini Coder's harness](../../harnesses/littlewhale/mini-coder/mini-coder.json) also dropped its steps per turn and per agent, tool call caps, refused and malformed calls before an end, request, stall, and overflow retries, the wait for a server that is away, CPU seconds, and the window thinking budget, which kept a quarter of the room from the thought. A silent or late answer is asked for again after an hour, not after 2 or 20 minutes, since an unlimited reply can be silent for long on a server that sends a tool call whole. `subagent` is never taken away for failing: the lead has nothing else to work with.
+
+`elideToolArguments` was turned off for Mini Coder. The token budget subtracts what the receipts save a second time once the provider's usage counts them, so after the first compaction of a long turn the measure went below zero, no further compaction ran, and the turn ended when the window filled. [`mini-coder.e2e.mjs`](../../engine/e2e/mini-coder.e2e.mjs) now launches 120 subagents in one turn, compacting about ten times on the way.
+
+Left for later: that double subtraction itself; the checkpoint strategy finding nothing to free when a provider refuses a prompt the engine measures as small; and a reply that fills the window halfway through its answer or a tool call, which ends the turn `max-tokens` instead of compacting and calling again.

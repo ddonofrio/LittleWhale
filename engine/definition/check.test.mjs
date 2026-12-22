@@ -394,9 +394,17 @@ test("subagent limits are integers in their ranges and the flags are true or fal
   const result = check(value);
   assert.deepEqual(result.problems.map((problem) => problem.path), ["swarms[0].subagents.enabled", "swarms[0].subagents.agentIds", "swarms[0].subagents.parallel", "swarms[0].subagents.serial", "swarms[0].subagents.stopOthers"]);
   assert.equal(result.problems[2].message, "parallel must be an integer from 1 to 16; it is 17.");
-  assert.equal(result.problems[3].message, "serial must be an integer from 1 to 100; it is 0.");
+  assert.equal(result.problems[3].message, "serial must be an integer from 1 to 100, or null for no limit; it is 0.");
   const edges = check(changed((definition) => { definition.swarms[0].subagents = { parallel: 16, serial: 100 }; }));
   assert.deepEqual(edges.problems, []);
+});
+
+test("a swarm's launches in all may have no limit, as null; those at the same time may not", () => {
+  const free = check(changed((definition) => { definition.swarms[0].subagents = { serial: null }; }));
+  assert.deepEqual(free.problems, []);
+  assert.equal(free.definition.swarms[0].subagents.serial, null);
+  const wrong = check(changed((definition) => { definition.swarms[0].subagents = { parallel: null }; }));
+  assert.equal(wrong.problems[0].message, "parallel must be an integer from 1 to 16; it is null.");
 });
 
 test("an unknown field of a swarm, a swarm agent, or subagents is a problem", () => {

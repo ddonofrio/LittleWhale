@@ -58,6 +58,14 @@ test("a saved harness becomes a definition the engine accepts", () => {
   assert.deepEqual(definition.swarms[0].subagents.agentIds, [HELPER.id]);
 });
 
+test("a swarm with no launch limit in all reaches the engine as null, and one with a number as that number", () => {
+  const free = { ...SWARM, subagents: { ...SWARM.subagents, serial: null } };
+  const { definition } = build({}, { swarms: [free] });
+  assert.equal(definition.swarms[0].subagents.serial, null);
+  assert.deepEqual(checkDefinition(definition, { features, families }).problems, []);
+  assert.equal(build({}).definition.swarms[0].subagents.serial, SWARM.subagents.serial);
+});
+
 test("an agent's prompts are joined into its prompt, and its tools become tool ids", () => {
   const coder = build({}).definition.agents[0];
   assert.equal(coder.prompt, "You write code.\n\nKeep it short.");

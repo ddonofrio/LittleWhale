@@ -7,7 +7,7 @@
  * @param {{ resolveModelInfo(provider: string, model: string, signal?: AbortSignal): Promise<{ defaultMaxTokens?: number, context?: { contextWindow?: number } }> }} llm
  * @param {Record<string, { contextWindow: number | null, maxOutput: number | null, catalog: boolean }>} models  feature.mjs `declaredModels`
  * @param {{ provider: string, model: string, signal?: AbortSignal }} request
- * @returns {Promise<{ modelLimit: number | null, window: number | null }>}
+ * @returns {Promise<{ modelLimit: number | null, window: number | null, catalog: boolean }>}  `catalog`: whether a catalog describes the model's provider
  */
 export async function modelLimits(llm, models, { provider, model, signal }) {
   const declared = models[`${provider}\n${model}`] ?? null;
@@ -21,6 +21,7 @@ export async function modelLimits(llm, models, { provider, model, signal }) {
     }
   }
   return {
+    catalog,
     modelLimit: declared?.maxOutput ?? (catalog ? (info.defaultMaxTokens ?? null) : null),
     window: declared?.contextWindow ?? (catalog ? (info.context?.contextWindow ?? null) : null),
   };

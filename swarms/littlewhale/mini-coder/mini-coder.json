@@ -57,7 +57,7 @@
       "1e0a0113-0000-4000-8000-000000000004"
     ],
     "parallel": 1,
-    "serial": 100,
+    "serial": null,
     "stopOthers": false
   },
   "messaging": false

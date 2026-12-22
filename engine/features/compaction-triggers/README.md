@@ -5,7 +5,7 @@
 Decides when an agent's context is compacted, and asks the agent's compaction strategy to do it:
 
 - before every request, at a new turn and between the steps of a tool loop, when the measured prompt is over the threshold (a share of the window, never above the prompt budget);
-- when the provider answers that the prompt does not fit, before any output: one compaction with no tail but the current message, then the step is sent again, at most `overflowRetries` times a turn; after that the turn ends with `CONTEXT_OVERFLOW` and the provider's words;
+- when the provider answers that the prompt does not fit, before any output: one compaction with no tail but the current message, then the step is sent again, at most `overflowRetries` times a turn (with no limit, while each compaction leaves the prompt smaller); after that the turn ends with `CONTEXT_OVERFLOW` and the provider's words;
 - when the serialized request is over `maxRequestBytes`;
 - before the first request to a model with a smaller window, after a model switch;
 - after a reply the window cut while the model was thinking, with a note that the thinking stopped;
@@ -19,13 +19,13 @@ A rate limit or a 429 is never an overflow, and an overflow pattern after output
 |---|---|---|---|---|---|---|
 | `autoCompact` | toggle, per agent | on, off: off, only the `compact` command compacts | on | on | on | on |
 | `thresholdPercent` | slider, per agent | 10 to 100% of the window | 85 | 75 | 100 | 100 |
-| `overflowRetries` | number, per agent | 0 to 10 re-sends a turn after an overflow | 2 | 1 | 3 | 1 |
+| `overflowRetries` | number, per agent | 0 to 10, or no limit: re-sends a turn after an overflow | 2 | 1 | 3 | 1 |
 | `maxRequestBytes` | number | 1000 to 100,000,000, or no limit | no limit | no limit | 1250000 | no limit |
 | `recoverCutThought` | toggle, per agent | on, off | on | off | off | on |
 
 The four after `autoCompact` apply when it is on. `node.command("compact", { session })` answers `{ compacted, strategy, before, after }`.
 
-Behaviors: `pressure-before-request`, `below-threshold-nothing`, `threshold-capped-by-budget`, `mid-tool-loop`, `overflow-resends`, `overflow-after-output`, `rate-limit-not-overflow`, `overflow-retries-run-out`, `overflow-retries-zero`, `auto-off`, `manual-below-threshold`, `request-bytes`, `model-switch`, `cut-thought`, `drop-strategies-recover`.
+Behaviors: `pressure-before-request`, `below-threshold-nothing`, `threshold-capped-by-budget`, `mid-tool-loop`, `overflow-resends`, `overflow-after-output`, `rate-limit-not-overflow`, `overflow-retries-run-out`, `overflow-retries-zero`, `overflow-unlimited`, `auto-off`, `manual-below-threshold`, `request-bytes`, `model-switch`, `cut-thought`, `drop-strategies-recover`.
 
 ## How it works
 

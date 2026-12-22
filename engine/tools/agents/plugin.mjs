@@ -6,7 +6,7 @@
 import { importDsh } from "../../runtime/dsh.mjs";
 import { agentNeededText, backgroundText, backgroundWaitingText, closestNames, labelOf, taskText, unknownModelText } from "../../features/subagents/rules.mjs";
 import { agentListText, describeInstance } from "../../features/agent-messaging/rules.mjs";
-import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
+import { effortSetText, libraryTool, MODEL_UNKNOWN_TEXT, modelSetText, notALevelText, notYourModelText, parametersOf, replaceAppendix, withEfforts, withModels, withoutLaunchLimit } from "./texts.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-agent-tools";
@@ -233,7 +233,7 @@ export async function apply(ctx, config) {
     let description = library.description;
     let parameters = parametersOf(library.parameters);
     if (id === "subagent") {
-      description = replaceAppendix(description, config.launchableText);
+      description = replaceAppendix(config.launchLimit ? description : withoutLaunchLimit(description), config.launchableText);
       // The description lists the agents; a name outside it is refused with the swarm's reason rather than a schema error.
       parameters = parametersOf(leftOutAllowed(library.parameters, SHOWN_REQUIRED), subagentParameters(config));
     }

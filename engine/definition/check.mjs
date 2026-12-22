@@ -42,7 +42,7 @@ const ENTITY_ID_TEXT = "must start with a letter or digit and hold only letters,
  * Limits on a definition's names and counts. The name length and the swarm count are web/public/harness.js's
  * `LIMITS`; the swarm's own are web/public/swarm.js's, so every harness the Web interface saves is expressible.
  */
-export const LIMITS = { name: 80, swarms: 16, swarmAgents: 32, parallel: { min: 1, max: 16, default: 1 }, serial: { min: 1, max: 100, default: 4 } };
+export const LIMITS = { name: 80, swarms: 16, swarmAgents: 32, parallel: { min: 1, max: 16, default: 1 }, serial: { min: 1, max: 100, unlimited: true, default: 4 } };
 
 /** The names given to a harness and a swarm whose name is empty, as the Web interface gives them. */
 const DEFAULT_NAMES = { harness: "New Harness", swarm: "New Swarm" };
@@ -438,10 +438,11 @@ function checkSubagents(value = {}, path, label, members, report) {
       });
     }
     for (const limit of ["parallel", "serial"]) {
-      const { min, max } = LIMITS[limit];
+      const { min, max, unlimited = false } = LIMITS[limit];
       subagents[limit] = value[limit] === undefined ? LIMITS[limit].default : value[limit];
+      if (subagents[limit] === null && unlimited) continue;
       if (!Number.isInteger(subagents[limit]) || subagents[limit] < min || subagents[limit] > max) {
-        report(at(path, limit), `${limit} must be an integer from ${min} to ${max}; it is ${shown(subagents[limit])}.`);
+        report(at(path, limit), `${limit} must be an integer from ${min} to ${max}${unlimited ? ", or null for no limit" : ""}; it is ${shown(subagents[limit])}.`);
       }
     }
     subagents.stopOthers = value.stopOthers === undefined ? false : value.stopOthers;

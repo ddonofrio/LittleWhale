@@ -110,10 +110,11 @@ export function unknownModelText(model, closest) {
 /**
  * Whether the caller's swarm lets it launch an agent, and whether the launch starts now or waits its turn. The
  * refusals come first, in this order: the swarm allows subagents, the agent is launchable (in the swarm's list, and
- * not of mode primary), the depth, the swarm's launches in all (a waiting launch counts among them). A launch that
- * passes them waits when the limit at the same time is reached or others already wait, since waiting launches start
- * in the order they were made; it is refused only when its wait could never end (`stuck`, see `waitIsStuck`).
- * @param {{ subagents: { enabled: boolean, agentIds: string[], serial: number } }} swarm
+ * not of mode primary), the depth, the swarm's launches in all, unless it sets no limit (a waiting launch counts
+ * among them). A launch that passes them waits when the limit at the same time is reached or others already wait,
+ * since waiting launches start in the order they were made; it is refused only when its wait could never end
+ * (`stuck`, see `waitIsStuck`).
+ * @param {{ subagents: { enabled: boolean, agentIds: string[], serial: number | null } }} swarm
  * @param {{ agentId: string, mode: string, depth: number, maxDepth: number, launched: number, running: number, parallel: number, waiting?: number, stuck?: boolean }} run
  *   the caller's depth; launches the swarm made so far; subagents running in the limit's scope; that limit;
  *   launches already waiting in that scope; whether every running subagent of that scope waits on a waiting launch
@@ -124,7 +125,7 @@ export function admitLaunch(swarm, { agentId, mode, depth, maxDepth, launched, r
   if (!enabled) return { ok: false, code: "SUBAGENTS_DISABLED", message: REFUSAL.SUBAGENTS_DISABLED() };
   if (!agentIds.includes(agentId) || mode === "primary") return { ok: false, code: "AGENT_NOT_LAUNCHABLE", message: REFUSAL.AGENT_NOT_LAUNCHABLE() };
   if (depth >= maxDepth) return { ok: false, code: "DEPTH_EXCEEDED", message: depthText(depth, maxDepth) };
-  if (launched >= serial) return { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(serial) };
+  if (serial !== null && launched >= serial) return { ok: false, code: "SERIAL_LIMIT", message: REFUSAL.SERIAL_LIMIT(serial) };
   return placeFor({ running, parallel, waiting, stuck });
 }
 

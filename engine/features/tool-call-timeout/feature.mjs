@@ -17,7 +17,7 @@ export default {
       max: 86400,
       unlimited: true,
       label: "Tool call time limit",
-      help: "Seconds a tool call may run before it is stopped; the model reads that it timed out and the turn goes on. A tool with a shorter limit of its own keeps it. No limit lets a call that never returns, such as a server started in the foreground, hold the turn forever.",
+      help: "Seconds a tool call may run before it is stopped; the model reads that it timed out and the turn goes on. A tool with a shorter limit of its own keeps it. A subagent launch has no time limit: it lasts as long as the subagent works. No limit lets a call that never returns, such as a server started in the foreground, hold the turn forever.",
       presets: { littlewhale: 300, deepseek: null, kilo: null, unsloth: 300 },
       from: {
         deepseek: "timeout-policy: only tools that declare timeoutMs",
@@ -30,7 +30,7 @@ export default {
     { id: "times-out", text: "A tool call that runs past the limit is stopped and returns an error result saying it timed out, with the code TOOL_TIMEOUT; the turn goes on.", on: "scripted" },
     { id: "tool-limit-applies", text: "A tool that declares a shorter time limit of its own times out at that limit.", on: "scripted" },
     { id: "no-limit-runs-on", text: "With no limit, a tool that declares none runs until it returns.", on: "scripted" },
-    { id: "limit-counts-own-work", text: "A call that waits for its turn, such as a subagent launch waiting for a place, is not timed out while it waits: its whole limit counts from when its work starts.", on: "scripted" },
+    { id: "delegated-work-unlimited", text: "A call that lasts as long as another agent's work, a subagent launch or continuation, is never timed out, whether the subagent works past the limit or waits for its place.", on: "scripted" },
     { id: "cancel-is-aborted", text: "A call the user cancels before its limit ends as aborted, not as timed out.", on: "scripted" },
   ],
   /**

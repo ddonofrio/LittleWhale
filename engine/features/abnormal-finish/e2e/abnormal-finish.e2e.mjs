@@ -51,6 +51,13 @@ test("the largest number of retries is accepted and an empty reply is asked for 
   assert.equal((await h.send("Hi.")).text, "Hello.");
 });
 
+test("with no limit an empty reply is asked for again until one is not empty", async (t) => {
+  covers(t, "abnormal-finish.emptyResponseRetries:unlimited");
+  const h = await finish(t, { options: { emptyResponseRetries: null }, script: [...Array.from({ length: 25 }, () => say("")), say("Hello.")] });
+  assert.equal((await h.send("Hi.")).text, "Hello.");
+  assert.equal(h.requests().length, 26);
+});
+
 test("a stream that ends without a finish reason and without output is asked for again", async (t) => {
   covers(t, "abnormal-finish#unfinished-empty");
   const h = await finish(t, { script: [empty(), say("Hello.")] });

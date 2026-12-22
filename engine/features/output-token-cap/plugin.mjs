@@ -1,10 +1,10 @@
 // The output-token-cap feature's Cordis plugin, at the root. Around every request an agent's loop makes
 // (`llm/stream`, no purpose), it works out the reply's cap (rule.mjs) from the option, the model's output limit,
 // and the room the prompt leaves in the window, and sets it as the request's `maxTokens` field, which the gateway
-// writes over the adapter's own limit. The room is the token-budget feature's measurement when it is mounted, and
-// otherwise an estimate against the window the definition or the model's catalog declares. It provides
-// `littlewhaleOutputTokenCap.last(session)`, the cap of a session's latest request, for output-cut-recovery to tell
-// a reply the cap cut from one the window cut.
+// writes over the adapter's own limit; with no cap the field is null, which removes that limit. The room is the
+// token-budget feature's measurement when it is mounted, and otherwise an estimate against the window the definition
+// or the model's catalog declares. It provides `littlewhaleOutputTokenCap.last(session)`, the cap of a session's
+// latest request, for output-cut-recovery to tell a reply the cap cut from one the window cut.
 import { modelLimits } from "./models.mjs";
 import { capOf, estimatedRoom } from "./rule.mjs";
 
@@ -41,11 +41,11 @@ export function apply(ctx, config) {
     const session = String(options.sessionId);
     return (async function* () {
       try {
-        const { modelLimit, window } = await modelLimits(ctx.llm, config.models, options);
+        const { modelLimit, window, catalog } = await modelLimits(ctx.llm, config.models, options);
         const room = await roomOf(ctx.agents.get(options.sessionId), options, window);
-        const cap = capOf({ option: config.maxOutputTokens, modelLimit, room });
+        const cap = capOf({ option: config.maxOutputTokens, modelLimit, catalog, room });
         last.set(session, cap);
-        if (cap !== null) ctx.littlewhale.request(session, { maxTokens: cap });
+        ctx.littlewhale.request(session, { maxTokens: cap });
       } catch (error) {
         process.stderr.write(`littlewhale-output-token-cap: could not cap a reply: ${error?.message ?? error}\n`);
       }

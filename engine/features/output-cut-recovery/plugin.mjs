@@ -31,7 +31,7 @@ const CONTINUATION = Symbol.for("littlewhale.output-cut-recovery.continuation");
 
 /**
  * @param {import("@deepseek-ai/cordis").Context} ctx
- * @param {{ lengthContinuations: number, answerContinuation: string, models: Record<string, { contextWindow: number | null, maxOutput: number | null, catalog: boolean }> }} config
+ * @param {{ lengthContinuations: number | null, answerContinuation: string, models: Record<string, { contextWindow: number | null, maxOutput: number | null, catalog: boolean }> }} config
  */
 export async function apply(ctx, config) {
   const [{ createAssistantMessage, createUserMessage }, { appendPluginRecord }] = await Promise.all([importDsh("llm/llm/lib/index.js"), importDsh("core/session/lib/index.js")]);

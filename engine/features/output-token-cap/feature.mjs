@@ -38,7 +38,7 @@ export default {
       max: 1000000,
       unlimited: true,
       label: "Longest reply (tokens)",
-      help: "The most tokens one reply may take, thinking included. A model whose own limit is lower, or a prompt that leaves less room in the window, caps it lower. No limit uses the model's own output limit. Small models that run past 8192 tokens are usually looping, and a long reply takes room the context needs.",
+      help: "The most tokens one reply may take, thinking included. A model whose own limit is lower, or a prompt that leaves less room in the window, caps it lower. No limit sends none to a server of your own, which then writes until the model ends or the window is full; an online provider LittleWhale has a catalog of is sent the model's own limit. Small models that run past 8192 tokens are usually looping, and a long reply takes room the context needs.",
       presets: { littlewhale: 8192, deepseek: null, kilo: 32000, unsloth: 8192 },
       from: {
         deepseek: "the model's maxTokens (pi-ai's defaultMaxTokens)",
@@ -50,7 +50,8 @@ export default {
   behaviors: [
     { id: "option-caps", text: "A request's max_tokens on the wire is the option when the option is below the model's output limit and the room the prompt leaves, in place of the adapter's own limit.", on: "scripted" },
     { id: "model-limit-lower", text: "When the model's declared output limit is below the option, max_tokens is the model's limit.", on: "scripted" },
-    { id: "model-limit-choice", text: "With no limit chosen, max_tokens is the model's declared output limit.", on: "scripted" },
+    { id: "model-limit-choice", text: "With no limit chosen, max_tokens for a model of a catalog's provider is the model's declared output limit.", on: "scripted" },
+    { id: "no-limit-sends-none", text: "With no limit chosen, a request to a provider no catalog describes, such as a local server, carries no reply limit: neither the adapter's nor the one the model's listing declares.", on: "scripted" },
     { id: "room-lower", text: "When the prompt leaves less room in the window than the cap, max_tokens is that room, as the token budget measures it when that feature is mounted.", on: "scripted" },
   ],
   /**

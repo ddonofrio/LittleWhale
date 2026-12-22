@@ -75,6 +75,12 @@ test("memory access is none, read, write, or readwrite; the dialogue is only rea
   assert.deepEqual(MEMORY_TYPES.map((type) => type.id), ["fullContext", "compactedContext", "dialogue", "episodic", "plans"]);
 });
 
+test("a swarm may launch subagents with no limit in all, saved as null; at the same time always has a number", () => {
+  assert.equal(normalizeSwarm({ agents: [{ agentId: A }], subagents: { serial: null } }).subagents.serial, null);
+  assert.equal(normalizeSwarm({ agents: [{ agentId: A }], subagents: { serial: 100 } }).subagents.serial, 100);
+  assert.equal(normalizeSwarm({ agents: [{ agentId: A }], subagents: { parallel: null } }), null);
+});
+
 test("malformed swarms are rejected", () => {
   for (const bad of [null, [], "x", { name: 5 }, { name: "x".repeat(81) }, { agents: {} }, { agents: [{ agentId: "nope" }] }, { switchModel: "yes" }, { messaging: 1 },
     { subagents: { parallel: 0 } }, { subagents: { parallel: 1.5 } }, { subagents: { serial: 0 } }, { subagents: { serial: 1000 } }, { subagents: { agentIds: "x" } }]) {

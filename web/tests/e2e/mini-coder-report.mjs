@@ -102,7 +102,9 @@ function story(events, agent, start) {
       const feature = RECORDS[event.type.slice("plugin:littlewhale/".length)];
       if (!feature || CALM.has(data.kind)) continue;
       const why = [data.tool, data.failure?.message ?? data.message ?? data.reason ?? data.why].filter((part) => typeof part === "string").join(", ");
-      wrong(`${feature}, ${data.kind ?? "noted"}${data.retry ? ` ${data.retry} of ${data.maxRetries ?? data.stallRetries ?? "?"}` : ""}${why ? `: ${cut(why, KEPT.failure)}` : ""}`);
+      // Null when the harness sets no limit on the retries, as Mini Coder's does.
+      const limit = data.maxRetries ?? data.stallRetries ?? null;
+      wrong(`${feature}, ${data.kind ?? "noted"}${data.retry ? ` ${data.retry}${limit === null ? "" : ` of ${limit}`}` : ""}${why ? `: ${cut(why, KEPT.failure)}` : ""}`);
     }
   }
   return { lines, trouble };

@@ -1,8 +1,9 @@
 // The predefined Mini Coder as it ships (agents/, swarms/, harnesses/, and prompts/, each under its mini-coder/
 // folder), on the whole engine and the scripted model: the lead only launches its team and hands over the finished
 // file, every collaborator starts from its brief alone, the checker sees and works the page in the engine's browser
-// in a folder that is not a git repository, and a file a collaborator presents reaches the client too. The script
-// plays the models, so these tests say what the catalog's items allow and show, not how well a model follows them.
+// in a folder that is not a git repository, a file a collaborator presents reaches the client too, and a turn goes on
+// past any number of launches, with no limit on a reply or a thought. The script plays the models, so these tests say
+// what the catalog's items allow and show, not how well a model follows them.
 // The browser test needs a Chrome or Chromium of this machine: without one it is skipped and says so.
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
@@ -24,7 +25,7 @@ const items = (kind) => Object.fromEntries(readdirSync(join(ROOT, kind, "littlew
 const agents = items("agents");
 const swarm = items("swarms")["mini-coder"];
 const shipped = items("harnesses")["mini-coder"];
-const { "mini-coder": LEAD, "mini-builder": BUILDER, "mini-checker": CHECKER } = Object.fromEntries(Object.entries(agents).map(([name, agent]) => [name, agent.id]));
+const { "mini-coder": LEAD, "mini-builder": BUILDER, "mini-checker": CHECKER, "mini-scout": SCOUT } = Object.fromEntries(Object.entries(agents).map(([name, agent]) => [name, agent.id]));
 
 /** An agent of the catalog as an engine's definition has it: its prompts' text and its tools' ids. */
 const defined = ({ id, name, toolDescription, prompts, tools }) => ({
@@ -74,6 +75,24 @@ test("Mini Coder's lead only launches its team and presents: it has no tool that
     assert.match(description, new RegExp(`^- ${code}: `, "m"), `${code} can be launched`);
     assert.ok(systemText(request).includes(`\`${code}\``), `and the lead's prompt calls it ${code}`);
   }
+});
+
+test("Mini Coder's lead launches a fresh collaborator 120 times in one turn, its context compacted on the way, and no request carries a limit on the reply or the thought", async (t) => {
+  const launches = 120;
+  const h = await open(t, {
+    [LEAD]: [...Array.from({ length: launches }, (_, index) => launch("mini-scout", `Question ${index + 1}. ${"detail ".repeat(400)}`)), say("All done.")],
+    [SCOUT]: Array.from({ length: launches }, (_, index) => say(`Answer ${index + 1}.`)),
+  });
+  const answer = await h.send("Look into everything.");
+  assert.deepEqual([answer.reason, answer.text], ["completed", "All done."]);
+  assert.equal(h.requests(SCOUT).length, launches);
+  assert.equal(new Set(h.eventsOf("agent").filter((event) => event.agentId === SCOUT && event.change === "started").map((event) => event.session)).size, launches, "each launch is a new collaborator");
+  assert.ok(h.sessionEvents().filter((event) => event.type === "plugin:littlewhale/compaction-strategy" && event.data.changed).length > 3, "the turn compacted more often than a counted limit allows");
+  for (const request of [...h.requests(LEAD), ...h.requests(SCOUT)]) {
+    assert.deepEqual(["max_tokens", "max_completion_tokens", "max_output_tokens", "thinking_budget_tokens"].filter((field) => field in request.body), []);
+  }
+  const { description } = h.requests(LEAD)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
+  assert.doesNotMatch(description, /limits how many/, "the lead is not told to spare its launches");
 });
 
 test("Mini Coder builds a page and checks it by sight in a folder without git, each with a fresh context, and presents it to the user", { skip: CHROME ? false : "no Chrome or Chromium on this machine: the engine's browser tools are not offered" }, async (t) => {

@@ -136,7 +136,7 @@ test("the acceptance scenario passes when a scripted team plays its roles, and i
     /2\. write \(file_path: game\.html, content of \d+ characters\): /,
     /thought: The page is whole\.; said: Changed/,
     /^- \+\d+:\d\d Mini Builder 1: read failed: .*notes\.txt/m,
-    /^- \+\d+:\d\d Mini Checker 1: model request, retry 1 of 4: 500/m,
+    /^- \+\d+:\d\d Mini Checker 1: model request, retry 1: 500/m,
   ]) assert.match(report, line);
 });
 

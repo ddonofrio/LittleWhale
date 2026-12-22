@@ -7,11 +7,12 @@ import { covers, harness, say, test } from "../../../testing/index.mjs";
 const FEATURES = ["output-token-cap"];
 
 /** A lead whose model declares `contextWindow` and `maxOutput`, with the option at `maxOutputTokens`, answering once. */
-function capped(t, { maxOutputTokens, contextWindow = 32000, maxOutput = 16000, features = FEATURES }) {
+function capped(t, { maxOutputTokens, contextWindow = 32000, maxOutput = 16000, features = FEATURES, providerKind = "custom", options = {} }) {
   return harness(t, {
+    providerKind,
     features,
     agents: [{ models: [{ providerId: "scripted", modelId: "lead", contextWindow, maxOutput }] }],
-    options: { "output-token-cap": { maxOutputTokens } },
+    options: { "output-token-cap": { maxOutputTokens }, ...options },
     script: [say("Done.")],
   });
 }
@@ -52,9 +53,23 @@ test("a model whose output limit is below the option is capped at its limit", as
   assert.equal(sentCap(h), 2048);
 });
 
-test("with no limit chosen, the reply is capped at the model's declared output limit", async (t) => {
-  covers(t, "output-token-cap#model-limit-choice", "output-token-cap.maxOutputTokens:unlimited");
-  const h = await capped(t, { maxOutputTokens: null, maxOutput: 3000 });
+/** The names a request may carry a reply's or a thought's limit under. */
+const LIMIT_FIELDS = ["max_tokens", "max_completion_tokens", "max_output_tokens", "thinking_budget_tokens"];
+
+test("with no limit chosen, a request to a server of the user's own carries no limit of any name, whatever the model declares", async (t) => {
+  covers(t, "output-token-cap#no-limit-sends-none", "output-token-cap.maxOutputTokens:unlimited");
+  for (const features of [FEATURES, ["output-token-cap", "token-budget", "reasoning"]]) {
+    const h = await capped(t, { maxOutputTokens: null, maxOutput: 3000, features, options: features.includes("reasoning") ? { reasoning: { windowThinkingBudget: false } } : {} });
+    const answer = await h.send("Hello.");
+    assert.equal(answer.reason, "completed");
+    const { body } = h.requests()[0];
+    assert.deepEqual(LIMIT_FIELDS.filter((field) => field in body), []);
+  }
+});
+
+test("with no limit chosen, a model of a catalog provider is sent the limit its maker publishes", async (t) => {
+  covers(t, "output-token-cap#model-limit-choice");
+  const h = await capped(t, { maxOutputTokens: null, maxOutput: 3000, providerKind: "openrouter" });
   await h.send("Hello.");
   assert.equal(sentCap(h), 3000);
 });

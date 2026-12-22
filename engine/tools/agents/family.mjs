@@ -93,6 +93,7 @@ export default {
               tools: registered,
               launchable: launchable.map(({ agentId, code }) => ({ agentId, code })),
               launchableText: launchableText(launchable),
+              launchLimit: swarmsOf(definition, agent.id).some((swarm) => swarm.subagents.enabled && swarm.subagents.serial !== null),
               structured: launchable.some((entry) => definition.agents.find((item) => item.id === entry.agentId)?.tools.includes("structured_output")),
               maxDepth: subagents.maxDepth,
               childContext: subagents.childContext,

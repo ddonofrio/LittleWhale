@@ -30,8 +30,9 @@ export default {
       kind: "number",
       min: 0,
       max: 10,
+      unlimited: true,
       label: "Continuations per step",
-      help: "How many times one step may be continued after its reply was cut by the token limit: a thought retried with thinking off, or an answer continued. 0 ends the turn with the reply as it was cut, and a warning.",
+      help: "How many times one step may be continued after its reply was cut by the token limit: a thought retried with thinking off, or an answer continued. 0 ends the turn with the reply as it was cut, and a warning; no limit continues it while the window has room.",
       presets: { littlewhale: 2, deepseek: 0, kilo: 0, unsloth: 2 },
       from: { deepseek: "none: the turn ends max-tokens", kilo: "none: a warning that the response may be incomplete", unsloth: "_MAX_LENGTH_CONTINUATIONS = 2" },
     },
@@ -64,12 +65,12 @@ export default {
   ],
   /**
    * The plugin's root row and, while continuations are on, the transform that turns thinking off for a retry.
-   * @param {{ definition: object, options: { lengthContinuations: number, answerContinuation: string }, routes: Record<string, string> }} input
+   * @param {{ definition: object, options: { lengthContinuations: number | null, answerContinuation: string }, routes: Record<string, string> }} input
    */
   compile({ definition, options, routes }) {
     return {
       root: [{ id: "littlewhale-output-cut-recovery", name: PLUGIN, config: { lengthContinuations: options.lengthContinuations, answerContinuation: options.answerContinuation, models: declaredModels(definition, routes) } }],
-      gateway: options.lengthContinuations > 0 ? [thinkingOffTransform(openrouterRoutes(definition, routes))] : [],
+      gateway: options.lengthContinuations !== 0 ? [thinkingOffTransform(openrouterRoutes(definition, routes))] : [],
     };
   },
 };

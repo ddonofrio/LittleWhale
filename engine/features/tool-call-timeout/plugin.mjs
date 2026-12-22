@@ -2,8 +2,8 @@
 // timer of the smaller of the harness's limit and the tool's own `timeoutMs` (rule.mjs `callClock`) on the call's
 // signal, and when that timer, not the caller, stopped the call, replaces the result with the `TOOL_TIMEOUT` error.
 // It follows DeepSeek Harness's timeout-policy (MIT) and uses its timeout reason, so a caller's cancel during the
-// call stays an ordinary abort. It provides `littlewhaleToolTimeout`, through which a call that waits for its turn
-// in a queue says when it waits and when its own work starts.
+// call stays an ordinary abort. It provides `littlewhaleToolTimeout`, through which a call that lasts as long
+// as another agent's work, such as a subagent launch, says that no limit applies to it.
 import { importDsh } from "../../runtime/dsh.mjs";
 import { budgetMs, callClock, timeoutResult, TOOL_TIMEOUT } from "./rule.mjs";
 
@@ -40,16 +40,10 @@ export async function apply(ctx, config) {
   });
   ctx.provide("littlewhaleToolTimeout", {
     /**
-     * The call waits for its turn (a place in a queue) and does none of its work yet: its time limit stops counting.
-     * No-op for a call with no limit, or without this feature.
+     * The call lasts as long as another agent's work, which has no time limit: neither has the call, from now on.
+     * No-op for a call with no limit.
      * @param {object} exec  the call's execution, as the tool's body receives it
      */
-    waitsForTurn: (exec) => clocks.get(exec)?.hold(),
-    /**
-     * The call got its turn and its work starts now: its whole limit counts from now. Only a call that said it waits
-     * for its turn calls this, once, when the wait ends; it is not a way to get more time.
-     * @param {object} exec  the call's execution, as the tool's body receives it
-     */
-    workStarts: (exec) => clocks.get(exec)?.restart(),
+    delegates: (exec) => clocks.get(exec)?.lift(),
   });
 }

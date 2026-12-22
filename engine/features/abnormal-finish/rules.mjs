@@ -81,11 +81,11 @@ export function rewrittenFinish(reason, kind, reasoningOnlyAnswer) {
  * retries are left, and anything else is another feature's.
  * @param {{ code?: string }} failure
  * @param {number} retries  empty replies already asked for again in this step
- * @param {number} limit  `emptyResponseRetries`
+ * @param {number | null} limit  `emptyResponseRetries`; null for no limit
  * @returns {{ kind: "pass" } | { kind: "end" } | { kind: "retry", retry: number } | { kind: "give-up" }}
  */
 export function decide(failure, retries, limit) {
   if (failure?.code === CONTENT_FILTER_CODE) return { kind: "end" };
   if (failure?.code !== EMPTY_CODE) return { kind: "pass" };
-  return retries < limit ? { kind: "retry", retry: retries + 1 } : { kind: "give-up" };
+  return limit === null || retries < limit ? { kind: "retry", retry: retries + 1 } : { kind: "give-up" };
 }

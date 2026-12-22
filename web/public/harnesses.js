@@ -36,7 +36,7 @@ import { editableServer, mcpSection, savedServer, servicesSection } from "/harne
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
 import { createSearchSelect } from "/search-select.js";
-import { ACCESS_LABELS, MEMORY_TYPES } from "/swarm.js";
+import { ACCESS_LABELS, MEMORY_TYPES, launchesInAll } from "/swarm.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
@@ -1036,7 +1036,7 @@ function inherited(swarm, agentName) {
     [
       "Subagents",
       sub.enabled
-        ? [`may launch ${sub.agentIds.map(agentName).join(", ")}`, `${sub.parallel} at the same time`, `${sub.serial} in all`, sub.stopOthers ? "agents stop others' subagents" : "an agent stops only its own"].join(" · ")
+        ? [`may launch ${sub.agentIds.map(agentName).join(", ")}`, `${sub.parallel} at the same time`, launchesInAll(sub.serial), sub.stopOthers ? "agents stop others' subagents" : "an agent stops only its own"].join(" · ")
         : "Off",
     ],
     ["Messages between agents", yes(swarm.messaging)],

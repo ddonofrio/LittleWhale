@@ -57,7 +57,7 @@ A swarm (`POST /api/swarms`) is one or more agents and what they may do together
 
 - **Agents, and which start**: the agents that run when the swarm starts. Others only run when launched as subagents.
 - **Switch model, set effort**: whether each agent may change its own model or reasoning effort (`set_model`, `set_reasoning_effort`). Off unless an agent truly needs it: a model under test must not switch away from itself.
-- **Subagents**: whether agents may launch subagents, which agents can be launched, how many run **at the same time** (`parallel`), and how many the swarm launches **in all** (`serial`; the harness refuses the next one). These two numbers are hard limits: a judge that must launch 27 testers needs `serial` of at least 27 (and room for retries), and `parallel` decides how many models are tested side by side.
+- **Subagents**: whether agents may launch subagents, which agents can be launched, how many run **at the same time** (`parallel`), and how many the swarm launches **in all** (`serial`; the harness refuses the next one, and `null` sets no limit). A number is a hard limit: a judge that must launch 27 testers needs `serial` of at least 27 (and room for retries), and `parallel` decides how many models are tested side by side.
 - **Stop others**: whether agents may stop subagents they did not launch.
 - **Messages**: whether agents may message each other (`send_message`).
 - **Memory**: per agent and memory (Full Context, Compacted Context, Dialogue, Episodic Memory, Plans): None, Read, Write, or Read & Write. Give each agent the access its role needs: a tester rarely needs any; a coordinator may need to read plans or the episodic memory.

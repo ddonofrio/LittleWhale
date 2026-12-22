@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import family, { harnessModels, optionRefusal } from "./family.mjs";
 import { agentOfLaunch, declaredRequired, inBackground, labelOfLaunch, leftOutAllowed, SHOWN_REQUIRED, subagentParameters, withoutBlanks } from "./plugin.mjs";
-import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels } from "./texts.mjs";
+import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels, withoutLaunchLimit } from "./texts.mjs";
 import { problemsOfFamily } from "../../definition/options.mjs";
 
 const SUBAGENTS = { maxDepth: 1, childContext: "fresh", subagentResult: "foreground", childModelChoice: "agent", resumeChild: true };
@@ -46,6 +46,19 @@ test("appendices replace the paragraph the harness fills, as web/runtime/swarm-s
   assert.equal(withModels("A.", [{ id: "m", name: "M", provider: "r" }, { id: "n", name: "N", provider: "r" }], "n"), "A.\n\nYour models:\nm: M (r)\nn: N (r) [current]");
   assert.equal(withEfforts("A.", ["low", "high"], "high"), "A.\n\nLevels of your current model:\nlow\nhigh [current]");
   assert.equal(withEfforts("A.", [], null), "A.\n\nLevels of your current model:\nYour current model reports no levels.");
+});
+
+test("the launch tool speaks of a limit in all only to an agent whose swarm sets one", () => {
+  const { description } = libraryTool("subagent");
+  assert.match(description, /Your swarm limits how many subagents it launches in all/);
+  assert.doesNotMatch(withoutLaunchLimit(description), /limit/);
+  assert.match(withoutLaunchLimit(description), /^Launch another agent of your swarm[\s\S]*The harness appends/);
+  const configOf = (subagents) => {
+    const definition = { agents: [agent("lead", ["subagent"]), agent("coder")], swarms: [swarm({ subagents: { ...swarm().subagents, ...subagents } })] };
+    return family.compile({ definition, agent: definition.agents[0], tools: ["subagent"], options: { subagents: SUBAGENTS }, routes: { p: "lw-p" } }).preset[0].config;
+  };
+  assert.equal(configOf({}).launchLimit, true);
+  assert.equal(configOf({ serial: null }).launchLimit, false);
 });
 
 test("parameters keep the names asked for, their library types as schemas, and additionalProperties", () => {

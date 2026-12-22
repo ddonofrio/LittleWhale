@@ -222,23 +222,20 @@ export async function apply(ctx, config) {
 
   /**
    * Take a place for a session now, or wait for one in the queue of its key. Resolves once the session holds a
-   * place; rejects when the wait is cancelled (the signal aborts, or `cancel` is called on the entry). A wait has no
-   * time limit of its own: the call's limit starts again in full when the place is given.
+   * place; rejects when the wait is cancelled (the signal aborts, or `cancel` is called on the entry). Neither the
+   * wait nor the subagent's work has a time limit: a foreground launch's call is freed from the one tool calls have.
    * @param {{ key: string, parallel: number, session: string, name: string, agentId: string, label: string | null, caller: string, launchedBy: string, background: boolean, wait: boolean }} spot
    * @param {AbortSignal} signal
-   * @param {object} [call]  the tool call's execution, whose time limit counts from when the place is given
+   * @param {object} [call]  the tool call's execution, when a tool launches
    * @returns {Promise<void>}
    */
   const takePlace = async (spot, signal, call) => {
+    // The call lasts as long as the subagent works, so the tool-call-timeout feature's limit, when mounted, is not
+    // for it. A background launch's call returns at once and needs no exemption.
+    if (call && !spot.background) ctx.get("littlewhaleToolTimeout")?.delegates(call);
     if (!spot.wait) return occupy(spot.key, spot.session);
     const { wait: _wait, ...entry } = spot;
-    // The call's time limit (the tool-call-timeout feature, when mounted) counts its own work, not its wait for a
-    // place: it stops while the launch waits and counts in full from when the place is given. A background launch's
-    // call has returned already, and has no limit left to hold.
-    const limit = call && !spot.background ? ctx.get("littlewhaleToolTimeout") : null;
-    limit?.waitsForTurn(call);
     await waitTurn(entry, signal);
-    limit?.workStarts(call);
   };
 
   /**
@@ -378,7 +375,7 @@ export async function apply(ctx, config) {
    * Continue a subagent the caller launched, with a new prompt: now, or once a place is free; in the foreground,
    * wait for its next answer.
    * @param {{ caller: object, taskId: string, prompt: string, background: boolean, signal: AbortSignal, call?: object }} input
-   *   `call`: the tool call's execution, whose time limit counts from when the place is given
+   *   `call`: the tool call's execution, when a tool continues it
    * @returns {Promise<{ taskId: string, state: "running" | "waiting" | "completed" | "error", text: string, parallel?: number }>}
    */
   async function resume({ caller, taskId, prompt, background, signal, call }) {
