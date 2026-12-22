@@ -25,7 +25,7 @@ export default {
       kind: "select",
       perAgent: true,
       label: "Archive dropped turns",
-      help: "Searchable: the turns a compaction removes are kept in an index the agent searches with knowledge_search (scope \"conversation\"), given to it from its first compaction when it does not have the tool. Off: what a compaction removes is gone from the agent's reach.",
+      help: "Searchable: the turns a compaction removes are kept in an index the agent searches with knowledge_search (scope \"conversation\"), given to it from its first request when it does not have the tool. Off: what a compaction removes is gone from the agent's reach.",
       choices: [
         { id: "off", label: "Off", help: "Dropped turns cannot be searched or recalled." },
         { id: "searchable", label: "Searchable", help: "Dropped turns are archived and can be searched by words, and by meaning with an embeddings service." },
@@ -56,7 +56,8 @@ export default {
     },
   ],
   behaviors: [
-    { id: "tool-after-compaction", text: "An agent that does not list knowledge_search is not offered it before its first compaction, and is offered it, for its conversation, from the step after.", on: "scripted" },
+    { id: "tool-from-the-start", text: "An agent that does not list knowledge_search is offered it, for its conversation, from its first request, and the tools it is offered are the same after a compaction.", on: "scripted" },
+    { id: "nothing-removed-yet", text: "A search before any compaction answers that the whole conversation is still in the context.", on: "scripted" },
     { id: "finds-dropped-turn", text: "A search for an identifier said only in a dropped turn returns that turn as a <chunk … turn=\"N\"> block.", on: "scripted" },
     { id: "recall-block", text: "With autoRecall, the request after a compaction has the newest user message starting with a <recalled_conversation> block of at most 4 passages.", on: "scripted" },
     { id: "recall-shrinks", text: "With less room than four passages need, the recall takes 2 or 1, or none when even one does not fit.", on: "scripted" },

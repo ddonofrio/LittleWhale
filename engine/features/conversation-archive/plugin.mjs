@@ -12,7 +12,7 @@ import { rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { importDsh } from "../../runtime/dsh.mjs";
 import { makeOwnFolder, OWN_FOLDER } from "../../own-folder.mjs";
-import { CONVERSATION_HEADER, NO_ARCHIVE, NO_ROOM, NO_TURNS, renderConversationChunks } from "../../tools/knowledge/texts.mjs";
+import { CONVERSATION_HEADER, NO_ARCHIVE, NO_ROOM, NOTHING_REMOVED, NO_TURNS, renderConversationChunks } from "../../tools/knowledge/texts.mjs";
 import { conversationMatchQueries, focusedRanking } from "../../tools/knowledge/retrieval.mjs";
 import { groupTurns, isDropMarker, isSummary, isTurnStart, roleOf, textOf } from "../compaction-strategy/surface.mjs";
 import { rewriteNodes } from "../compaction-strategy/transaction.mjs";
@@ -20,7 +20,7 @@ import { agentOptions } from "../token-budget/agents.mjs";
 import { presetOf } from "../provider-connections/agent-models.mjs";
 import {
   archivable, chronological, documentName, mergeRecalls, RECALL_RESERVE, recallBlock, recallQueries, recallTopK, renderTurn, searchCost, searchTopK, startsGroup,
-  transcriptName, transcriptText, withoutRecall,
+  transcriptName, transcriptText, wasCut, withoutRecall,
 } from "./rules.mjs";
 
 /** Cordis plugin name. */
@@ -220,7 +220,7 @@ export async function apply(ctx, config) {
   async function searchText(agent, query, requested, signal) {
     const state = stateOf(agent.session);
     await state.indexing;
-    if (!state.archived) return NO_ARCHIVE;
+    if (!state.archived) return wasCut(agent.session.deriveMessages()) ? NO_ARCHIVE : NOTHING_REMOVED;
     const room = await roomOf(agent);
     let k = searchTopK(requested, room);
     if (k <= 0) return NO_ROOM;
@@ -311,8 +311,6 @@ export async function apply(ctx, config) {
   ctx.provide("littlewhaleArchive", {
     /** Whether an agent's dropped turns are archived and can be searched. */
     searchable: (agent) => searchableFor(agent),
-    /** Whether anything of an agent's conversation was archived yet. */
-    hasArchive: (agent) => Boolean(agent) && searchableFor(agent) && Boolean(sessions.get(String(agent.session?.id ?? agent.id))?.archived),
     /** The path of an agent's transcript, or null when it keeps none. */
     transcriptPath: (agent) => (agent && searchableFor(agent) && optionsOf(agent).transcriptFile ? transcriptOf(agent) : null),
     /** How the dropped turns are searched, for a compaction's notes. */

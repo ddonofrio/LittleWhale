@@ -9,7 +9,7 @@ Search by meaning and by words, and get back the best-matching passages, each in
 
 With scope "files" (the default): the files of your folder, code and documents alike, the files given to you with messages among them. Use it when you know what you are looking for but not where it is or what it is called; once you know the file or the exact words, use grep and read instead. Limit the search to a folder with path.
 
-With scope "conversation": earlier turns of THIS conversation that were removed from your context when it grew too long. Use it whenever the user refers to something discussed earlier that you cannot see, instead of saying you have no record of it.
+With scope "conversation": earlier turns of THIS conversation that were removed from your context when it grew too long. Until that happens there are none to find. Use it whenever the user refers to something discussed earlier that you cannot see, instead of saying you have no record of it.
 
 ## Parameters
 

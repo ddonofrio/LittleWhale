@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { inlineBlock } from "../knowledge-injection/rules.mjs";
 import {
   anchorQuery, archivable, chronological, documentName, isThinQuery, MAX_TOOL_ARGS_CHARS, MAX_TOOL_RESULT_CHARS, mergeRecalls, ownText, recallBlock, recallQueries, recallTopK,
-  renderTurn, searchCost, searchTopK, startsGroup, transcriptName, transcriptText, withoutRecall,
+  renderTurn, searchCost, searchTopK, startsGroup, transcriptName, transcriptText, wasCut, withoutRecall,
 } from "./rules.mjs";
 
 const user = (text, kind = "user") => ({ role: "user", content: [{ type: "text", text }], source: { kind } });
@@ -91,6 +91,13 @@ test("turn groups open at user and system messages and at tool calls", () => {
   assert.equal(startsGroup(assistant("", [["c", "read", "{}"]])), true);
   assert.equal(startsGroup(assistant("text")), false);
   assert.equal(startsGroup(result("c", "x")), false);
+});
+
+test("a conversation was cut once it holds a drop's marker or a summary", () => {
+  const whole = [user("<system-reminder>", "runtime-context"), user("Hello."), assistant("Hi.")];
+  assert.equal(wasCut(whole), false);
+  assert.equal(wasCut([user("[1 earlier turn was dropped]", "littlewhale-context-drop"), ...whole]), true);
+  assert.equal(wasCut([user("summary", "compact-checkpoint"), ...whole]), true);
 });
 
 test("the transcript holds every message but prompts, with thoughts, calls, and results", () => {

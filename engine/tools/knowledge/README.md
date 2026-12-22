@@ -33,7 +33,7 @@ The launch code for the ship is ZEPHYR-42.
 
 or `No matching chunks were found in the knowledge base.`; a path outside the folder is refused with `path must be within the current workspace`, a folder that does not exist with `There is no folder <path> in your folder to search. Leave path empty to search every file.`, an empty query with `Error: query is empty.`. The conversation scope's answers are the conversation-archive feature's. `embed` answers JSON: `{ model, dimensions, embeddings }`, or with a query `{ model, matches: [{ index, score, text }] }`; its description is Unsloth Studio's ([vendored prompt](../../../prompts/vendor/unsloth-studio/mcp-server/tools/embed.md)).
 
-Class notes: `path` and `conversation` are parameter groups; `dense` is a search with the embeddings service; `failure` covers a folder that does not exist, an empty query, and a conversation search with nothing archived; `boundary` a path outside the folder; `limits` `top_k` past its cap (and, for `embed`, past 2048 texts); `embed`'s `unavailable` is the note without an embeddings service.
+Class notes: `path` and `conversation` are parameter groups; `dense` is a search with the embeddings service; `failure` covers a folder that does not exist, an empty query, and a conversation search with no archive; `boundary` a path outside the folder; `limits` `top_k` past its cap (and, for `embed`, past 2048 texts); `embed`'s `unavailable` is the note without an embeddings service.
 
 ## How it works
 
@@ -51,7 +51,7 @@ Class notes: `path` and `conversation` are parameter groups; `dense` is a search
 
 The index is a file in the node's folder (`knowledge.sqlite`). Before each files search the environment is scanned: a new or changed file (size or modification time) is read and cut again, a removed one dropped. Passages without a vector of the service's model are embedded, 256 a job in batches of 32, each request tried up to three times on 408, 429, and 5xx answers, 120 seconds each; a passage still without one is found by words. A search fuses the two rankings, each at least as long as `top_k`, and keeps each hit's exact similarity. Embeddings go through `littlewhaleServices` (`POST /embeddings`, the gateway adding the key), with the service's `dimensions` setting when it has one.
 
-An agent given `knowledge_search` only for its conversation (by the conversation-archive feature) gets a copy whose description and `scope` name only the conversation, registered with a `when` that offers it once something was archived.
+An agent given `knowledge_search` only for its conversation (by the conversation-archive feature) gets a copy whose description and parameters name only the conversation. It has it from its first request, and until a compaction removes something a search says that there is nothing to look for yet.
 
 ## What it took from which project
 

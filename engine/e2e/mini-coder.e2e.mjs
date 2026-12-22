@@ -85,12 +85,12 @@ const launch = (agent, prompt) => call("subagent", { description: "one step", ag
 const files = (h) => h.eventsOf("show").filter((event) => event.what === "file");
 const everything = (request) => JSON.stringify(request.body.messages);
 
-test("Mini Coder's lead only launches its team and presents: it has no tool that reads, changes, or runs anything", async (t) => {
+test("Mini Coder's lead only launches its team and presents: it has no tool that reads, changes, or runs anything in the project", async (t) => {
   const h = await open(t, { [LEAD]: [say("Hello! What shall we make?")] });
   const answer = await h.send("Hi!");
   assert.equal(answer.text, "Hello! What shall we make?", "it talks with the user without launching anyone");
   const [request] = h.requests(LEAD);
-  assert.deepEqual(toolNames(request).sort(), ["leave_pending", "present", "subagent", "task_cancel_request", "task_change_request", "task_done"]);
+  assert.deepEqual(toolNames(request).sort(), ["knowledge_search", "leave_pending", "present", "subagent", "task_cancel_request", "task_change_request", "task_done"]);
   assert.match(everything(request), /You are Mini Coder/);
   const { description } = request.body.tools.find((tool) => tool.function.name === "subagent").function;
   for (const code of ["mini-builder", "mini-checker", "mini-scout"]) {
@@ -287,7 +287,7 @@ test("Mini Scout answers from the web as well as from the code, and changes and 
   });
   const answer = await h.send("What do blue whales eat?");
   assert.equal(answer.text, "They eat krill.");
-  assert.deepEqual(toolNames(ownRequests(h, SCOUT)[0]).filter((name) => !/^(task_|leave_pending)/.test(name)).sort(), ["glob", "grep", "read", "web_fetch", "web_search"]);
+  assert.deepEqual(toolNames(ownRequests(h, SCOUT)[0]).filter((name) => !/^(task_|leave_pending)/.test(name)).sort(), ["glob", "grep", "knowledge_search", "read", "web_fetch", "web_search"]);
   assert.match(toolResults(ownRequests(h, LEAD).at(-1)).at(-1).text, /Blue whales eat krill \(http/);
   assert.deepEqual(h.eventsOf("interaction"), []);
 });

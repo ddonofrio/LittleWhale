@@ -26,7 +26,10 @@ export const NO_CHUNKS = "No matching chunks were found in the knowledge base.";
 /** Sent when a conversation search finds nothing (Unsloth Studio `_search_conversation`). */
 export const NO_TURNS = "No earlier turns of this conversation matched that query.";
 
-/** Sent when a conversation search runs before anything was archived (Unsloth Studio). */
+/** Sent when a conversation search runs before a compaction removed anything: there is nothing to look for elsewhere. */
+export const NOTHING_REMOVED = "There is no earlier conversation to search yet: no turn has been removed from your context, so the whole conversation is still in front of you.";
+
+/** Sent when turns were removed but none of them was archived, as before a node restarted (Unsloth Studio). */
 export const NO_ARCHIVE = "There is no earlier conversation to search.";
 
 /** Sent when a conversation search finds no room in the context for even one passage (Unsloth Studio). */
@@ -124,9 +127,15 @@ export function searchDescription(scopes = SCOPES) {
     .join("\n\n");
 }
 
+/** What the parameters say to an agent whose knowledge_search has no files to search. */
+const CONVERSATION_ALONE = {
+  scope: 'Where to search: "conversation", the earlier turns of this conversation removed from your context.',
+  top_k: "Max passages to return: up to 8 (default 4).",
+};
+
 /**
  * knowledge_search's parameters, as DeepSeek Harness's `defineTool` takes them, for the scopes it offers: the
- * library file's, `scope` limited to those, and `path` only with files.
+ * library file's, `scope` limited to those, and `path` and what is said of files only with files.
  * @param {string[]} scopes
  * @returns {Record<string, object>}
  */
@@ -140,7 +149,7 @@ export function searchParameters(scopes = SCOPES) {
       ...schema,
       ...(schema.enum ? { enum: schema.enum.filter((value) => scopes.includes(value)) } : {}),
       ...(item.required ? { required: true } : {}),
-      description: item.description,
+      description: (scopes.includes("files") ? null : CONVERSATION_ALONE[item.name]) ?? item.description,
     };
   }
   return out;

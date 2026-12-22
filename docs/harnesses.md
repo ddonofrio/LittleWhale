@@ -153,7 +153,7 @@ How an agent's conversation is kept within its model's context window.
 | Tool argument receipts | Replaces large arguments of past calls with short receipts |
 | Compaction limits and refusals | How many compactions a turn may run, or no limit, and what happens when it still does not fit |
 | Continue after compaction | Tells the model to go on after a compaction |
-| Conversation archive | Keeps what compaction removed searchable |
+| Conversation archive | Keeps what compaction removed searchable: the agent has a tool to search it, `knowledge_search`, from its first request |
 | Images in context, Attachments in context | How images and attached files enter the context, and how many images stay |
 | Knowledge injection | Gives the agent passages of its folder that match a new message, without a tool call |
 

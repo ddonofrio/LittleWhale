@@ -4,7 +4,7 @@
   "summary": "Searches the files of the agent's folder, and the turns compaction removed from its conversation, by words and by meaning, and returns the best passages.",
   "category": "knowledge",
   "source": "engine/tools/knowledge/plugin.mjs",
-  "availability": "Given to an agent whose definition lists it. Searches by meaning too when the harness names an embeddings service. With the conversation-archive feature set to searchable, an agent without it is given it for its conversation alone, from the first compaction on.",
+  "availability": "Given to an agent whose definition lists it. Searches by meaning too when the harness names an embeddings service. With the conversation-archive feature set to searchable, an agent without it is given it for its conversation alone, from its first request.",
   "experimental": false,
   "prompt": "littlewhale/tools/knowledge-search.md",
   "guidance": [],

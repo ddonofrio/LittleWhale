@@ -4,9 +4,9 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { call, covers, harness, say, test, toolNames } from "../../../testing/index.mjs";
+import { call, covers, harness, say, test, toolNames, toolResults } from "../../../testing/index.mjs";
 import { agentRequests, CORE, contextOptions, long, messagesOf, recordsOf, smallAgent, userTexts, wireText } from "../../compaction-strategy/e2e/helpers.mjs";
-import { NO_ROOM } from "../../../tools/knowledge/texts.mjs";
+import { NO_ROOM, NOTHING_REMOVED } from "../../../tools/knowledge/texts.mjs";
 import { RECALL_OPEN } from "../rules.mjs";
 
 /** The features this file's harnesses mount: an end-to-end test runs exactly the features it names. */
@@ -38,8 +38,8 @@ async function compacted(t, { facts, archive = {}, agent = {}, script = [], feat
   return h;
 }
 
-test("an agent without knowledge_search gets it for its conversation after its first compaction, and finds a dropped turn by its identifier", async (t) => {
-  covers(t, "conversation-archive#tool-after-compaction", "conversation-archive#finds-dropped-turn", "tool.knowledge_search:conversation", "conversation-archive.conversationArchive:searchable", "conversation-archive.autoRecall:off");
+test("an agent that does not list knowledge_search has it for its conversation from its first request, and finds a dropped turn by its identifier", async (t) => {
+  covers(t, "conversation-archive#tool-from-the-start", "conversation-archive#finds-dropped-turn", "tool.knowledge_search:conversation", "conversation-archive.conversationArchive:searchable", "conversation-archive.autoRecall:off");
   const h = await harness(t, {
     features: FEATURES,
     agents: [smallAgent({ contextWindow: 8000 })],
@@ -48,18 +48,36 @@ test("an agent without knowledge_search gets it for its conversation after its f
   });
   await h.send("The vault code is QX_7719 and it opens the north door.");
   await h.send("My favourite colour is teal.");
-  assert.ok(!toolNames(agentRequests(h).at(-1)).includes("knowledge_search"), "no search before a compaction");
+  assert.deepEqual(toolNames(agentRequests(h)[0]), ["knowledge_search"]);
   await h.node.command("compact", { session: h.node.session });
   await h.send("Something new.");
   await h.send("What was the vault code for?");
   const requests = agentRequests(h);
-  assert.ok(toolNames(requests.at(-2)).includes("knowledge_search"), "searchable after the compaction");
-  const description = requests.at(-2).body.tools.find((tool) => tool.function.name === "knowledge_search").function.description;
-  assert.match(description, /With scope "conversation"/);
-  assert.doesNotMatch(description, /With scope "files"/);
+  const [{ function: tool }] = requests[0].body.tools;
+  assert.match(tool.description, /With scope "conversation"/);
+  assert.doesNotMatch(JSON.stringify(tool), /files/, "nothing it cannot search");
   const result = h.lastToolResult();
   assert.equal(result.error, false);
   assert.match(result.text, /<chunk id="1" source="earlier turn \(user \+ assistant\)" turn="2">\nuser: The vault code is QX_7719 and it opens the north door\.\nassistant: Noted the code\.\n<\/chunk>/);
+});
+
+test("a compaction in the middle of a turn leaves the offered tools as they were, and a search before it says that nothing was removed", async (t) => {
+  covers(t, "conversation-archive#tool-from-the-start", "conversation-archive#nothing-removed-yet", "tool.knowledge_search:conversation");
+  const heavy = (index) => call("write", { file_path: `${index}.txt`, content: "y ".repeat(3000) });
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [smallAgent({ contextWindow: 8000, tools: ["write"] })],
+    options: options({ autoRecall: false }),
+    script: [call("knowledge_search", { query: "the vault code", scope: "conversation" }), ...Array.from({ length: 6 }, (_, index) => heavy(index)), say("Written.")],
+  });
+  await h.send("Write six files.");
+  const requests = agentRequests(h);
+  assert.equal(toolResults(requests[1]).at(-1).text, NOTHING_REMOVED);
+  assert.ok(compactions(h).length >= 1, "the turn was compacted");
+  assert.deepEqual(toolNames(requests[0]).sort(), ["knowledge_search", "write"]);
+  for (const request of requests) assert.deepEqual(request.body.tools, requests[0].body.tools);
+  const changes = h.sessionEvents().filter((event) => event.type === "developer/message" && event.data.message.content.some((block) => ["tool-addition", "tool-removal"].includes(block.type)));
+  assert.deepEqual(changes, []);
 });
 
 test("after a compaction the newest message starts with a recall block of at most four passages that match it", async (t) => {

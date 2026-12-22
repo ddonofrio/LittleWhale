@@ -32,6 +32,9 @@ export const TRUNCATION_MARKER = " ...";
 export const RECALL_TOP_K = 4;
 export const MAX_SEARCH_TOP_K = 8;
 
+/** Whether a compaction has removed turns from a conversation: its messages hold a drop's marker or a summary. */
+export const wasCut = (messages) => messages.some((message) => isDropMarker(message) || isSummary(message));
+
 /** Tokens a recall may take, kept free by a rolling drop (Unsloth Studio `CONVERSATION_RECALL_RESERVE_TOKENS`). */
 export const RECALL_RESERVE = 2048;
 
