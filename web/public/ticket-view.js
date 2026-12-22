@@ -8,6 +8,7 @@
 // its run. It follows its board (board-client.js), so it is drawn again whenever the board changes.
 import { readTicket, sendAction, watchBoard } from "/board-client.js";
 import { actionBody, callView, cardOf, columnName, noteView, storyParts, ticketActions, ticketLinks } from "/board-display.js";
+import { desktop } from "/desktops.js";
 import { confirmDialog, formDialog } from "/dialog.js";
 import { renderMarkdown } from "/markdown.js";
 import { openMenu } from "/menu.js";
@@ -15,7 +16,6 @@ import { openRunView } from "/run-view.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 import { LIMITS } from "/board.js";
 
-const desktop = () => document.getElementById("desktop");
 const when = (at) => (at ? new Date(at).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "");
 
 function element(tag, className, text) {

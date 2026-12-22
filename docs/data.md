@@ -39,6 +39,6 @@ Copy the home folder while the server is stopped. Because `providers.json` and `
 
 ## Resetting
 
-Right-click **My Little Whale** on the desktop and choose **Reset to Factory Defaults**. After you confirm, the server stops every run and deletes everything in the home folder except `providers.json`; tick **Delete providers also** to delete that too. Environments you pointed at your own folders elsewhere, and the directories of your boards, are not touched, only LittleWhale's home folder: the branches a board made there stay. Before it deletes them, the reset closes each board's work folders through git, as a board does when a ticket is merged, so a board's directory keeps no record of them and its tickets' branches can be checked out at once; what a team left uncommitted in a work folder is discarded.
+Right-click **My Little Whale** on Advanced View and choose **Reset to Factory Defaults**. After you confirm, the server stops every run and deletes everything in the home folder except `providers.json`; tick **Delete providers also** to delete that too. Environments you pointed at your own folders elsewhere, and the directories of your boards, are not touched, only LittleWhale's home folder: the branches a board made there stay. Before it deletes them, the reset closes each board's work folders through git, as a board does when a ticket is merged, so a board's directory keeps no record of them and its tickets' branches can be checked out at once; what a team left uncommitted in a work folder is discarded.
 
-To reset only the desktop layout, right-click the empty desktop and choose **Arrange Icons**.
+To reset only the desktop layout, right-click the empty part of Advanced View and choose **Arrange Icons**.

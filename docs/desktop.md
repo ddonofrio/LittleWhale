@@ -1,10 +1,31 @@
 # Desktop and My Little Whale
 
-LittleWhale opens in the browser as a desktop: an animated ASCII whale on a dark background, icons you open with one click, and windows you move and resize.
+LittleWhale opens in the browser as a row of desktops over an animated ASCII whale on a dark background, one shown at a time. **Advanced View** has icons you open with one click and windows you move and resize.
 
-## The desktop
+## The desktops
+
+| Desktop | Where | What it holds |
+|---|---|---|
+| **Advanced View** | On the left | The icons, My Little Whale, and every window in which you build, run, and tune something |
+| **User View** | In the centre; LittleWhale opens on it | A welcome, for now: its content is still to come. **Go to Advanced View** takes you to the other desktop |
+
+Both work on the same agents, workflows, and runs. Going from one to the other stops nothing: runs go on, and each desktop keeps its windows open, where and as you left them.
+
+### Going from one to another
+
+The dots in the middle of the top edge are the **desktop switcher**, one dot for each desktop, with the one shown in lilac.
+
+- **With the mouse**, point at the dots: the desktops' names open below them. Click one.
+- **By touch**, tap the dots, then a name.
+- **With the keyboard**, press Ctrl+Alt+Left or Ctrl+Alt+Right to go to the desktop on that side. Or press Tab until the dots have the focus, Enter to open the names, Left and Right to choose one, and Enter to go; Escape closes them.
+
+The desktops slide toward the side you go to. When your system asks for reduced motion, the other one appears at once.
+
+A run opens its window by itself when it needs you or finishes ([Runs](runs.md)). It does so on Advanced View; when you are on another desktop you stay there, and Advanced View's dot turns yellow until you go to it.
 
 ### Icons
+
+The icons are on Advanced View.
 
 | Icon | Opens |
 |---|---|
@@ -30,6 +51,7 @@ Right-click **My Little Whale** and choose **Reset to Factory Defaults**. After 
 
 ### Windows
 
+- A window opens on the desktop you are on and stays there. Asking on one desktop for a window that is open on another takes you to it.
 - Drag a window by its title bar; resize it at its right and bottom edges.
 - Close it with its close button or Escape. Keyboard focus returns to the control that opened it.
 - On a phone, windows fill the screen.

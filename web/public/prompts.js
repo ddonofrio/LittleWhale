@@ -1,12 +1,12 @@
 // The Prompts view of My Little Whale: the prompt library (the repository's prompts/ folder, read through
 // /api/prompts) as a library view of folders and prompts. A prompt opens, read-only, in its own window.
+import { desktop } from "/desktops.js";
 import { FACE, FACE_DEFS, factList, renderLibrary, textBlock } from "/library-view.js";
 import { openWindow } from "/window.js";
 
 // A sheet with a folded corner, extruded down and right like the provider icons.
 const SHEET = "M12 4h28l12 12v42H12Z";
 const state = { path: "" };
-const desktop = () => document.getElementById("desktop");
 
 /** Fill the view with the prompt library. */
 export function renderPrompts(list, view) {

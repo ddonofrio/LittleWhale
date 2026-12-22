@@ -5,6 +5,7 @@
 // is not running, Delete. The view reads the trainings again on `trainings-changed` and every 10 s while shown.
 import { request } from "/api.js";
 import { builtinFolder } from "/builtin-items.js";
+import { desktop } from "/desktops.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { plusSvg } from "/providers.js";
@@ -13,7 +14,6 @@ import { deleteTraining, duplicateTraining, openNewTraining, openTraining, train
 
 export { trainingSvg };
 
-const desktop = () => document.getElementById("desktop");
 const REFRESH_MS = 10000;
 
 /** Open My Little Whale on Agent training: what the desktop icon does. */

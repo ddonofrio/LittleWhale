@@ -6,7 +6,7 @@ Why LittleWhale trains agents is in [the maxims](maxims.md#agent-training). This
 
 ## Opening it
 
-Click the **Agent training** icon on the desktop (two weights on a bar), or open **My Little Whale** → **Agent training**, in the **Build** section of the sidebar. The view works like the other [collection views](desktop.md#collection-views):
+Click the **Agent training** icon on [Advanced View](desktop.md#the-desktops) (two weights on a bar), or open **My Little Whale** → **Agent training**, in the **Build** section of the sidebar. The view works like the other [collection views](desktop.md#collection-views):
 
 - **New Training** comes first and opens an empty set-up.
 - Your trainings follow, newest first, and LittleWhale's predefined ones are in the **LittleWhale** folder.

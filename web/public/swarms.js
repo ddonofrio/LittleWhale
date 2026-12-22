@@ -5,6 +5,7 @@
 // saves; when the swarm asks tools of an agent that lacks them, a dialog offers to add them to the agents.
 import { request } from "/api.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
+import { desktop } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
@@ -14,7 +15,6 @@ import { createSearchSelect } from "/search-select.js";
 import { ACCESS_LABELS, FULL_MEMORY, LIMITS, MEMORY_TYPES, canSetEffort, canSwitchModel, missingTools, normalizeSwarm } from "/swarm.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
-const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

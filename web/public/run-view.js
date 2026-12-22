@@ -11,6 +11,7 @@ import { AGENT, freeSpot, layoutTree } from "/agent-tree.js";
 import { arrowPath } from "/arrows.js";
 import { agentSvg } from "/agents.js";
 import { request } from "/api.js";
+import { desktop } from "/desktops.js";
 import { harnessSvg } from "/harnesses.js";
 import { openMenu } from "/menu.js";
 import { renderMarkdown } from "/markdown.js";
@@ -26,7 +27,6 @@ import { CONTEXT_PARTS, sessionContext, sumContexts, traceStats } from "/trace-s
 import { NODE, userSvg } from "/workflows.js";
 import { openWindow, setWindowCloseHandler } from "/window.js";
 
-const desktop = () => document.getElementById("desktop");
 const SVG_NS = "http://www.w3.org/2000/svg";
 const STAGE = { width: 3000, height: 2000 };
 const POLL_MS = 3000;
@@ -258,14 +258,15 @@ function liveItem(label, stream) {
 }
 
 /**
- * Open a run's canvas. `initial` is the run as the caller has it, shown until the watched list holds it.
+ * Open a run's canvas. `initial` is the run as the caller has it, shown until the watched list holds it;
+ * `host`, the desktop it opens on, is the one shown unless given.
  */
-export function openRunView(runId, initial = null) {
-  const win = openWindow({ id: `run-view-${runId}`, title: "Run", host: desktop() });
+export function openRunView(runId, initial = null, host = desktop()) {
+  const win = openWindow({ id: `run-view-${runId}`, title: "Run", host });
   const body = win.querySelector(".window-body");
   if (body.childElementCount) return;
-  win.style.width = `${Math.max(640, Math.min(1400, desktop().clientWidth - win.offsetLeft - 24))}px`;
-  win.style.height = `${Math.max(360, Math.min(820, desktop().clientHeight - win.offsetTop - 24))}px`;
+  win.style.width = `${Math.max(640, Math.min(1400, host.clientWidth - win.offsetLeft - 24))}px`;
+  win.style.height = `${Math.max(360, Math.min(820, host.clientHeight - win.offsetTop - 24))}px`;
   body.classList.add("run-view");
   body.innerHTML = `
     <div class="run-view-bar"><span class="run-view-status"></span><span class="workflow-hint"></span>

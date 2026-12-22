@@ -1,14 +1,17 @@
-// The desktop: shortcuts that open with a click and move by dragging.
+// Advanced View, the desktop with everything LittleWhale is made of: shortcuts that open with a click and move by
+// dragging.
 // Icon positions are stored by the server (see server.mjs), so they follow the user across browsers. Each run in
 // progress adds an icon of its own in the next free place of the icon grid, filling down from the top left and
 // then right, that shows its state and opens its run window, the Workflow Wizard's runs included; the wizard's own icon
 // opens its dialog, or its run's canvas while it is in progress. The Self-Improvement icon opens the Self-Improvement
 // board, and says when it is at work (started and not paused), read from the boards at each look at the runs. The
 // Agent training icon opens My Little Whale on Agent training. A run that comes to need the user, or finishes with results,
-// opens its canvas by itself; a wizard's run that built a workflow opens it.
+// opens its canvas by itself; a wizard's run that built a workflow opens it. They open here also while another desktop
+// is shown, which stays: Advanced View is marked as having something new.
 // A right click on an icon opens a menu with what the icon can do now: a run's icon offers its run window's buttons
 // that are on; My Little Whale's also offers Reset to Factory Defaults.
 import { request } from "/api.js";
+import { desktops } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { renderMyLittleWhale } from "/my-little-whale.js";
@@ -52,7 +55,7 @@ const ICONS = [
 ];
 const DRAG_THRESHOLD = 4; // pixels the pointer must travel before a press becomes a drag
 
-const desktop = document.getElementById("desktop");
+const desktop = desktops.host("advanced");
 const saved = await loadPositions();
 const positions = new Map(); // icon id -> where the user left it
 const elements = new Map();
@@ -101,11 +104,12 @@ function freePlace(except) {
 
 /** Open a run's canvas; a wizard's run that has just built a workflow opens that workflow too, in front. */
 function openRunWindow(run, state) {
-  openRunView(run.id, run);
+  desktops.mark("advanced");
+  openRunView(run.id, run, desktop);
   if (state !== "ended" || run.workflowId !== WIZARD_WORKFLOW || !run.outcome?.workflowId) return;
   for (const name of ["agents-changed", "swarms-changed", "harnesses-changed", "workflows-changed"]) document.dispatchEvent(new Event(name));
-  document.dispatchEvent(new CustomEvent("show-location", { detail: "workflows" }));
-  openWorkflowById(run.outcome.workflowId).catch(() => false);
+  showLocation("workflows");
+  openWorkflowById(run.outcome.workflowId, desktop).catch(() => false);
 }
 /**
  * What each run needed of the user when last seen: "turn" when it waits for them, "asked:<ids>" while approvals or
@@ -161,12 +165,15 @@ watchRuns((all) => {
 });
 
 // Other windows ask for a location of My Little Whale, such as the Workflows view when the wizard ends: the window
-// opens, or comes to the front, on it.
+// opens, or comes to the front, on it, and its desktop is shown.
 function showLocation(id) {
   const icon = icons.get("my-little-whale");
   open(icon, elements.get(icon.id), id);
 }
-document.addEventListener("show-location", (event) => showLocation(event.detail));
+document.addEventListener("show-location", (event) => {
+  desktops.show("advanced");
+  showLocation(event.detail);
+});
 
 // A resized viewport pulls icons back into view without forgetting where they were left.
 function layoutIcons() {

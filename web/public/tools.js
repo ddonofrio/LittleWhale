@@ -4,6 +4,7 @@
 // kept as another project defines it, when that project offers it; where it is defined; its parameters; the
 // description the model sees; and the system-prompt guidance about it, each prompt with a Copy button and a way to
 // open it in its own prompt window.
+import { desktop } from "/desktops.js";
 import { FACE, FACE_DEFS, factList, renderLibrary, textBlock } from "/library-view.js";
 import { openPrompt } from "/prompts.js";
 import { openWindow } from "/window.js";
@@ -13,7 +14,6 @@ const BLOCK = "M10 6h38l6 6v40H16l-6-6Z";
 const WRENCH =
   "M9.6 2.1a3.25 3.25 0 0 0-3.2 4.35L2.2 10.65a1.3 1.3 0 0 0 1.85 1.85l4.2-4.2A3.25 3.25 0 0 0 12.6 5l-1.95 1.2-1.6-.45-.45-1.6Z";
 const state = { path: "" };
-const desktop = () => document.getElementById("desktop");
 
 /** Fill the view with the tool library. */
 export function renderTools(list, view) {

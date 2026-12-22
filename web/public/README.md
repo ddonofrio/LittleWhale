@@ -12,18 +12,22 @@ Each line is taken from the module's first comment, or from its code where it ha
 
 | File | What it holds |
 |---|---|
-| [`index.html`](index.html) | The page: the wallpaper's canvas, the desktop, the two stylesheets, and the two modules that start everything, `wallpaper.js` and `desktop.js` |
-| [`desktop.css`](desktop.css) | The palette ([Palette](../README.md#palette)) and the look of icons, windows, and views |
+| [`index.html`](index.html) | The page: the wallpaper's canvas, the desktops' element, the stylesheets, and the two modules that start everything, `wallpaper.js` and `start.js` |
+| [`desktop.css`](desktop.css) | The palette ([Palette](../README.md#palette)) and the look of the desktops and their switcher, icons, windows, and views |
 | [`boards.css`](boards.css) | The look of the Kanban view, a board's window, a ticket's window, and a board's settings |
 | [`training.css`](training.css) | The look of the Agent training view and a training's window |
 | [`wallpaper.js`](wallpaper.js) | The desktop wallpaper: `assets/LittleWhale.svg` as animated ASCII on a canvas |
 | `assets/` | The LittleWhale artwork: the mascot and the logos ([Brand assets](../README.md#brand-assets)) |
 
-### The desktop and its windows
+### The desktops and their windows
 
 | File | What it holds |
 |---|---|
-| [`desktop.js`](desktop.js) | The desktop: shortcuts that open with a click and move by dragging, and an icon for each run in progress |
+| [`start.js`](start.js) | What the page starts with: the desktops from left to right, the one shown first, and the control between them |
+| [`desktops.js`](desktops.js) | The desktop manager: an ordered row of desktops, one shown at a time, each with its own windows and focus |
+| [`desktop-switcher.js`](desktop-switcher.js) | The control that goes between the desktops: dots on the top edge that open into their names, and the keys |
+| [`user-view.js`](user-view.js) | User View, the desktop LittleWhale opens on: a welcome and the region its content goes in |
+| [`desktop.js`](desktop.js) | Advanced View: shortcuts that open with a click and move by dragging, and an icon for each run in progress |
 | [`window.js`](window.js) | Desktop windows: a panel that opens from an icon, drags by its bar, resizes by its right and bottom edges, and closes |
 | [`menu.js`](menu.js) | Context menus that open at the pointer and close on the next click elsewhere |
 | [`dialog.js`](dialog.js) | A yes-or-no question in a modal dialog over the desktop, with an optional checkbox |
@@ -121,6 +125,7 @@ These modules touch no page; [`../server.mjs`](../server.mjs) or its modules imp
 
 ## Adding a module
 
+- **A desktop**: a module here that exports the function drawing it in the element it is given, and an entry in `DESKTOPS` in [`start.js`](start.js) at its place in the row. What User View offers goes in `.user-view-content` ([`user-view.js`](user-view.js)).
 - **A view of My Little Whale**: a module here that exports the function drawing it; an entry in `LOCATIONS` in [`my-little-whale.js`](my-little-whale.js) (its id, label, icon, and view function, and a title and description when it has them), with its icon in `ICONS` there if it is a new one; and its id in a group of `LOCATION_GROUPS` in [`favorites.js`](favorites.js), which is what puts it in the sidebar ([`workspace-sidebar.js`](workspace-sidebar.js) draws one button per id there) and lets it be a favorite.
 - **A rule the server uses too**: a module with no DOM, imported by the server as `./public/<name>.js`, so the tests can check it directly.
 - **Any module**: a first comment that says what it is, a row in the table of its group above, and a row in the [Desktop](../README.md#desktop) table when it is a piece of the interface.

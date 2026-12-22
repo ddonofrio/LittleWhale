@@ -4,11 +4,10 @@
 // and continuing from another tool's transcript. Each control shows only when the harness turns its feature on
 // (harness-options.js, liveControls). Every action is a command a feature offers on the node, which the server opens
 // when it is not open (POST /api/runs/<id>/nodes/<node>/command). See web/README.md, "Runs".
+import { desktop } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
 import { PERMISSION_MODES, liveControls } from "/harness-options.js";
 import { openWindow } from "/window.js";
-
-const desktop = () => document.getElementById("desktop");
 
 function element(tag, className, text) {
   const el = document.createElement(tag);

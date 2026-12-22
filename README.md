@@ -93,7 +93,7 @@ npm run setup
 npm run start:web
 ```
 
-It serves a desktop in the browser at `http://127.0.0.1:5173`. Add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. The [user guide](docs/README.md) starts with a [quick start](docs/quick-start.md) and describes every part of the interface. How to run the tests is in [DEVELOPMENT.md](DEVELOPMENT.md#test-first).
+It serves its desktops in the browser at `http://127.0.0.1:5173`. Go to **Advanced View**, add an inference provider in **My Little Whale**, then open the **Workflow Wizard**. The [user guide](docs/README.md) starts with a [quick start](docs/quick-start.md) and describes every part of the interface. How to run the tests is in [DEVELOPMENT.md](DEVELOPMENT.md#test-first).
 
 ## Repository layout
 

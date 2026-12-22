@@ -4,7 +4,7 @@ The Workflow Wizard is an agent that builds a complete workflow from a goal you 
 
 ## Opening it
 
-Click the **Workflow Wizard** icon on the desktop, or **Create a workflow** in My Little Whale's [Workspace](desktop.md#workspace). While a wizard run is in progress, the icon opens that run instead of a new wizard; only one wizard runs at a time.
+Click the **Workflow Wizard** icon on [Advanced View](desktop.md#the-desktops), or **Create a workflow** in My Little Whale's [Workspace](desktop.md#workspace). While a wizard run is in progress, the icon opens that run instead of a new wizard; only one wizard runs at a time.
 
 ## Step 1: Model
 

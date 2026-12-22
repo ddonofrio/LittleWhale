@@ -15,6 +15,7 @@ import { request } from "/api.js";
 import { boardUrl, call, inspectFolder, makeRepository, refusalOf, setPaused, sendAction, watchBoard } from "/board-client.js";
 import { answerMakeQuestion, cardOf, columnsInOrder, dropAction, gateChange, modelChoices, newTicketAction, pauseLabel, statusLine, ticketActions, ticketsByColumn } from "/board-display.js";
 import { modelsForm } from "/board-models.js";
+import { desktop } from "/desktops.js";
 import { confirmDialog, formDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
 import { DEFS } from "/providers.js";
@@ -24,7 +25,6 @@ import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "
 import { needsModel } from "/workflow-model.js";
 import { LIMITS } from "/board.js";
 
-const desktop = () => document.getElementById("desktop");
 const NOTICE_MS = 15000;
 
 function element(tag, className, text) {

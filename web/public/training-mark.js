@@ -4,10 +4,9 @@
 // yellow one is a button, never a dialog, and blocks nothing: its menu offers the training with that workflow and that
 // model. What each mark says is decided in training-mark-rule.js; this module only draws it. The training window is
 // imported when a mark is used, since it imports the views these marks stand in.
+import { desktop } from "/desktops.js";
 import { openMenu } from "/menu.js";
 import { markFor } from "/training-mark-rule.js";
-
-const desktop = () => document.getElementById("desktop");
 
 /** The dumbbell: a 16×16 line drawing in the colour of the text around it. */
 export function dumbbellSvg() {

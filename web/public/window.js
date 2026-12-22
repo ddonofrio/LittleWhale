@@ -1,5 +1,7 @@
 // Desktop windows: a panel that opens from an icon, drags by its bar, resizes by its right and
-// bottom edges, and closes.
+// bottom edges, and closes. A window stays on the desktop it opened on (desktops.js).
+import { desktops } from "/desktops.js";
+
 const windows = new Map();
 const closeHandlers = new WeakMap();
 const openers = new WeakMap();
@@ -9,11 +11,12 @@ const MIN_WIDTH = 420;
 const MIN_HEIGHT = 260;
 
 /**
- * Open the window with this id, or bring it to the front when it is already open.
+ * Open the window with this id, or bring it to the front when it is already open; when it is open on another desktop
+ * than the host asked for, that desktop is shown.
  * @param {{ id: string, title: string, host: HTMLElement, icon?: string, at?: { x: number, y: number }, from?: { x: number, y: number }, onClose?: () => void }} options
  *   `icon` is the image shown at the left of the bar; without one the bar shows a small diamond.
  *   `at` is where the window's top-left corner opens, in host coordinates; without it the window opens a little
- *   down and right of the frontmost window, or centered when no other window is open.
+ *   down and right of the host's frontmost window, or centered when no other window is open there.
  *   `from` is the point, in host coordinates, the window grows out of.
  *   `onClose` runs when the window closes, by its button or Escape.
  * @returns {HTMLElement} the window element; fill its `.window-body`.
@@ -21,6 +24,7 @@ const MIN_HEIGHT = 260;
 export function openWindow({ id, title, host, icon, at, from, onClose }) {
   const existing = windows.get(id);
   if (existing) {
+    if (!host.contains(existing)) desktops.showOf(existing);
     raise(existing);
     return existing;
   }
@@ -59,7 +63,7 @@ export function openWindow({ id, title, host, icon, at, from, onClose }) {
 
   // At the requested point; otherwise cascaded down and right of the frontmost window, or centered when none
   // is open. Either way, kept inside the host.
-  const front = frontmost();
+  const front = frontmost(host);
   const target = at ??
     (front
       ? { x: front.offsetLeft + CASCADE, y: front.offsetTop + CASCADE }
@@ -106,22 +110,24 @@ function close(id) {
   closeHandlers.get(el)?.();
   el.inert = true;
   el.classList.add("closing");
-  const front = frontmost();
+  const host = el.parentElement;
+  const front = frontmost(host);
   const opener = openers.get(el);
-  if (opener?.isConnected && (!front || front.contains(opener))) opener.focus({ preventScroll: true });
+  if (host.contains(opener) && (!front || front.contains(opener))) opener.focus({ preventScroll: true });
   else front?.focus({ preventScroll: true });
   el.addEventListener("animationend", () => el.remove(), { once: true });
 }
 
-function frontmost() {
+/** The frontmost window of a desktop's host. */
+function frontmost(host) {
   let front = null;
-  for (const el of windows.values()) if (!front || Number(el.style.zIndex) > Number(front.style.zIndex)) front = el;
+  for (const el of windows.values()) if (host.contains(el) && (!front || Number(el.style.zIndex) > Number(front.style.zIndex))) front = el;
   return front;
 }
 
 function raise(el) {
   el.style.zIndex = String(++topLayer);
-  if (!el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  if (!el.contains(document.activeElement)) desktops.focus(el);
 }
 
 function place(el, x, y) {

@@ -3,9 +3,8 @@
 // and every tool call with its arguments and result. Also the window that shows one file of a run's environment.
 // The events are DeepSeek Harness's session events, kept in the run's trace (web/trace-log.mjs).
 import { traceTree } from "./trace.js";
+import { desktop } from "/desktops.js";
 import { openWindow } from "/window.js";
-
-const desktop = () => document.getElementById("desktop");
 
 /** Pretty JSON when the text is JSON, else the text. */
 function pretty(text) {

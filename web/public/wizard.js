@@ -3,11 +3,11 @@
 // the server checks); and Workflow, the workflow's goal, its description, and LittleWhale's source folder, found by
 // the server. Starting launches a run of the predefined Workflow Wizard workflow: the window closes and the run's
 // canvas opens, like any run's. See web/README.md, "Workflow Creator Wizard".
+import { desktop } from "/desktops.js";
 import { isActive } from "/run.js";
 import { openRunView } from "/runs.js";
 import { closeWindow, openWindow } from "/window.js";
 
-const desktop = () => document.getElementById("desktop");
 const LIMITS = { goal: 200, description: 12000 };
 /** The predefined Workflow Wizard workflow, whose runs are the wizard's. */
 export const WIZARD_WORKFLOW = "1e0a0000-0000-4000-8000-000000000004";

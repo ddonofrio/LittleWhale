@@ -6,6 +6,7 @@
 // keeps a model chosen in the window. Beside the run's state, a dumbbell says whether the workflow is trained for that
 // model (training-mark.js): in yellow when it is not, and it blocks nothing. web/public/run.js holds the rules of a run.
 import { request } from "/api.js";
+import { desktop } from "/desktops.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { LIMITS, defaultRunName, folderName, isActive, userRuns } from "/run.js";
 import { openRunView } from "/run-view.js";
@@ -16,7 +17,6 @@ import { openWindow, setWindowCloseHandler } from "/window.js";
 
 export { openRunView };
 
-const desktop = () => document.getElementById("desktop");
 const POLL_MS = 3000;
 
 // One list of runs, asked of the server every few seconds while anything watches it: the desktop always does.

@@ -15,12 +15,12 @@ import { boardUrl, call, deleteBoard, inspectFolder, makeRepository, refreshBoar
 import { NEW_BOARD_FROM, boardFromSettings, modelChoices, modelsChanged, modelsDraft, newBoard, saveWithFolder, settingsFrom } from "/board-display.js";
 import { modelsForm } from "/board-models.js";
 import { LIMITS, normalizeBoard } from "/board.js";
+import { desktop } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
 import { folderField } from "/folder-picker.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 import { needsModel } from "/workflow-model.js";
 
-const desktop = () => document.getElementById("desktop");
 let newBoards = 0; // numbers the windows of boards not yet created, so several can be open
 /** Per settings window, what draws its Models section again when the workflows change. */
 const modelsRefresh = new WeakMap();

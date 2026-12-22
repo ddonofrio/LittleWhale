@@ -13,7 +13,7 @@ npm run setup
 npm run start:web
 ```
 
-Open `http://127.0.0.1:5173` in a browser. You see a dark desktop with an animated ASCII whale and a few icons. To serve on another address or port, set `HOST` or `PORT` before `npm run start:web`.
+Open `http://127.0.0.1:5173` in a browser. You see **User View**, a welcome over an animated ASCII whale. The icons are on **Advanced View**, the desktop to its left: click **Go to Advanced View** ([The desktops](desktop.md#the-desktops)). To serve on another address or port, set `HOST` or `PORT` before `npm run start:web`.
 
 Leave the terminal open: closing it stops the server and every run.
 
@@ -21,7 +21,7 @@ Leave the terminal open: closing it stops the server and every run.
 
 Agents need a model, and a model comes from an inference provider.
 
-1. Click **My Little Whale** on the desktop (one click opens an icon).
+1. On Advanced View, click **My Little Whale** (one click opens an icon).
 2. In the sidebar, open **Providers** (it is in Favorites).
 3. Click **Add Provider**, search for your provider, and open it.
 4. Fill in the API key (the name and base URL are filled in for known providers) and click **Save provider**.
@@ -34,7 +34,7 @@ Open **Models** in the sidebar to check that the provider's models are listed. M
 
 ## 3a. The fast way: let the Workflow Wizard build it
 
-1. Click the **Workflow Wizard** icon on the desktop (or **Create a workflow** in My Little Whale's Workspace).
+1. Click the **Workflow Wizard** icon on Advanced View (or **Create a workflow** in My Little Whale's Workspace).
 2. Choose a model. The wizard needs one with a context window of at least 100,000 tokens that can call tools; it checks this for you.
 3. Write the **main goal** in one line and, in **description**, anything that helps: inputs, outputs, constraints, which models to use.
 4. Click **Start the Wizard**.

@@ -5,11 +5,10 @@
 // starts at what LittleWhale knows of the model, said beside it; the user may declare that the model takes an effort
 // or does not reason (model-reasoning.js). Confirm and the close button save; Reset to Default goes back to the
 // default values. The window opens just tall enough for its form.
+import { desktop } from "/desktops.js";
 import { knownText, REASONING_CHOICES } from "/model-reasoning.js";
 import { defaultText, sourceText, startValue, valuesToSave } from "/model-sampling.js";
 import { closeWindow, openWindow, setWindowCloseHandler } from "/window.js";
-
-const desktop = () => document.getElementById("desktop");
 
 /** Open the settings window of a model from GET /api/models. */
 export async function openModelSettings(model) {

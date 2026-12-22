@@ -13,6 +13,7 @@
 import { request } from "/api.js";
 import { arrowPath } from "/arrows.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
+import { desktop } from "/desktops.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { confirmDialog } from "/dialog.js";
 import { openMenu } from "/menu.js";
@@ -24,7 +25,6 @@ import { deleteNotice, trainedOf, trainingsOf } from "/training-mark-rule.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 import { NEEDS_MODEL, keepModel, modelField, needsModel } from "/workflow-model.js";
 
-const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -149,22 +149,22 @@ async function confirmDelete(id) {
 
 let newWorkflows = 0; // numbers the windows of workflows not yet saved, so several can be open
 
-/** Open a saved workflow's canvas, by its id; false when there is no such workflow. */
-export async function openWorkflowById(id) {
+/** Open a saved workflow's canvas, by its id, on the desktop shown unless `host` is given; false when there is no such workflow. */
+export async function openWorkflowById(id, host = desktop()) {
   const workflow = (await request("GET", "/api/workflows")).workflows.find((item) => item.id === id);
-  if (workflow) await openWorkflow(workflow);
+  if (workflow) await openWorkflow(workflow, host);
   return Boolean(workflow);
 }
 
 /** Open a workflow's canvas in its own window; a new workflow has no id until it is saved. */
-async function openWorkflow(workflow) {
+async function openWorkflow(workflow, host = desktop()) {
   const id = workflow.id ? `workflow-${workflow.id}` : `workflow-new-${++newWorkflows}`;
-  const win = openWindow({ id, title: workflow.id ? workflow.name : "New Workflow", host: desktop() });
+  const win = openWindow({ id, title: workflow.id ? workflow.name : "New Workflow", host });
   const body = win.querySelector(".window-body");
   if (body.childElementCount || body.dataset.loading) return;
   body.dataset.loading = "true";
-  win.style.width = `${Math.max(420, Math.min(1080, desktop().clientWidth - win.offsetLeft - 24))}px`;
-  win.style.height = `${Math.max(260, Math.min(720, desktop().clientHeight - win.offsetTop - 24))}px`;
+  win.style.width = `${Math.max(420, Math.min(1080, host.clientWidth - win.offsetLeft - 24))}px`;
+  win.style.height = `${Math.max(260, Math.min(720, host.clientHeight - win.offsetTop - 24))}px`;
   let harnesses = [];
   try {
     harnesses = (await request("GET", "/api/harnesses")).harnesses;

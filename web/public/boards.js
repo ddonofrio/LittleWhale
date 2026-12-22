@@ -7,11 +7,11 @@ import { boardSvg, openBoard } from "/board-view.js";
 import { call, refusalOf } from "/board-client.js";
 import { boardSummary } from "/board-display.js";
 import { askDeleteBoard, openBoardSettings } from "/board-settings.js";
+import { desktop } from "/desktops.js";
 import { iconItem, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { plusSvg } from "/providers.js";
 
-const desktop = () => document.getElementById("desktop");
 const REFRESH_MS = 10000;
 
 /** Duplicate a board as the user sees it (its options included); answers null or the sentence of a failure. */

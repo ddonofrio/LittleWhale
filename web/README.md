@@ -1,6 +1,6 @@
 # LittleWhale Web
 
-LittleWhale opens on a desktop with an animated ASCII whale. Open **My Little Whale** to browse the workspace, follow runs, and review scheduled tasks. The **Workflow Wizard** also has its own desktop shortcut.
+LittleWhale opens on **User View**, a desktop with a welcome over an animated ASCII whale. **Advanced View**, the desktop to its left, holds everything LittleWhale is made of: open **My Little Whale** there to browse the workspace, follow runs, and review scheduled tasks. The **Workflow Wizard** also has its own desktop shortcut.
 
 This README describes how the Web interface is built: its pieces and their files, what each view does, the server's API request by request, how runs work on the engine, and what the server saves. What a user sees and does is described in the [user guide](../docs/README.md).
 
@@ -28,9 +28,12 @@ The [Desktop](#desktop) table below names the file of each piece of the interfac
 | Piece | File | What it does |
 |---|---|---|
 | Wallpaper | [`public/wallpaper.js`](public/wallpaper.js) | Draws the mascot from [`public/assets/LittleWhale.svg`](public/assets/LittleWhale.svg) as animated ASCII on the dark background |
-| Icons | [`public/desktop.js`](public/desktop.js) | A click, tap, Enter, or Space opens a shortcut. Dragging moves it and saves its position. A right click on an icon offers **Open**; on My Little Whale also **Reset to Factory Defaults**, which asks first and then has the server stop every run and delete everything in the LittleWhale home folder but `providers.json`, or that too when **Delete providers also** is ticked (unticked by default); on a run's icon also the buttons its run window has on: **View**, **Pause** (or **Resume**), **Restart**, and **Stop**. A right click on the empty desktop opens the desktop menu. A new icon takes the first free place of the grid, filling each column top to bottom and then the next one to the right; a place is free when no icon, moved or not, covers it |
+| Desktops | [`public/desktops.js`](public/desktops.js), [`public/start.js`](public/start.js) | An ordered row of desktops, one shown at a time. `start.js` lists them, Advanced View then User View, and shows User View first; one more desktop is one more entry there. A desktop not shown keeps its elements, so its windows and their state, and is `inert`; switching asks nothing of the server and stops no run. A window or a menu opens on the desktop shown (`desktop()`), or on the one its caller gives |
+| Desktop switcher | [`public/desktop-switcher.js`](public/desktop-switcher.js) | The dots on the top edge that open into the desktops' names, and **Ctrl+Alt+Left** and **Ctrl+Alt+Right**. It uses only the manager in `desktops.js`, so `start.js` can mount another control instead |
+| User View | [`public/user-view.js`](public/user-view.js) | A shell: a welcome and an empty content region, `.user-view-content`, with a note that shows while the region is empty |
+| Advanced View's icons | [`public/desktop.js`](public/desktop.js) | A click, tap, Enter, or Space opens a shortcut. Dragging moves it and saves its position. A right click on an icon offers **Open**; on My Little Whale also **Reset to Factory Defaults**, which asks first and then has the server stop every run and delete everything in the LittleWhale home folder but `providers.json`, or that too when **Delete providers also** is ticked (unticked by default); on a run's icon also the buttons its run window has on: **View**, **Pause** (or **Resume**), **Restart**, and **Stop**. A right click on the empty desktop opens the desktop menu. A new icon takes the first free place of the grid, filling each column top to bottom and then the next one to the right; a place is free when no icon, moved or not, covers it |
 | Menus | [`public/menu.js`](public/menu.js) | A context menu opens at the pointer and closes on Escape or a click elsewhere. The desktop menu has **Arrange Icons**, which puts every icon back on the grid, the runs' in the order they started |
-| Windows | [`public/window.js`](public/window.js) | Windows drag by their title bar, resize at their right and bottom edges, and close with their button or Escape. They fill the screen on phones |
+| Windows | [`public/window.js`](public/window.js) | A window stays on the desktop it opened on; asking for one open on another desktop shows that desktop. Windows drag by their title bar, resize at their right and bottom edges, and close with their button or Escape. They fill the screen on phones |
 | My Little Whale | [`public/my-little-whale.js`](public/my-little-whale.js) | The [workspace overview](public/workspace.js) keeps the wizard, the Self-Improvement board, saved workflows, recent runs, and schedules together. Workspace stays at the top of the sidebar. In narrow windows the location button opens that sidebar |
 | Inference Providers | [`public/providers.js`](public/providers.js) | The Inference Providers view: **Add Provider**, then each saved provider as an icon with a status dot. See [Inference providers](#inference-providers) |
 | Models | [`public/models.js`](public/models.js) | The Models view: the models of the online providers, grouped by vendor or by provider. See [Models](#models) |
@@ -65,7 +68,7 @@ The [Desktop](#desktop) table below names the file of each piece of the interfac
 | Provider catalog | [`public/provider-catalog.js`](public/provider-catalog.js) | The providers DeepSeek Harness supports, shared by the server and the browser |
 | Styles | [`public/desktop.css`](public/desktop.css) | The palette and the look of icons and windows |
 
-Right-click the desktop and choose **Arrange Icons** to restore the default layout. Windows close with **Escape** and return keyboard focus to the control that opened them when it is still available.
+Right-click Advanced View and choose **Arrange Icons** to restore the default layout. Windows close with **Escape** and return keyboard focus to the control that opened them when it is still available.
 
 **Favorites** starts expanded directly below Workspace. Its default shortcuts are Providers, Models, Prompts, Tools, Agents, Swarms, Harnesses, Workflows, Runs, Kanban, and Logs, in that order. **Build**, **Library**, **Connections**, and **Activity** start collapsed below it. Activity includes Runs, Schedules, and Logs.
 

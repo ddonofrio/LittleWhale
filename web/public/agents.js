@@ -13,6 +13,7 @@
 import { request } from "/api.js";
 import { missingParts, promptKey, promptText } from "/agent.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
+import { desktop } from "/desktops.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { DEFS, plusSvg } from "/providers.js";
@@ -22,7 +23,6 @@ import { tileMark, trainedLine } from "/training-mark.js";
 import { trainedOf } from "/training-mark-rule.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
-const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
 const EMPTY_AGENT = { name: "", description: "", toolDescription: "", models: [], prompts: [], tools: [] };
 
@@ -268,7 +268,6 @@ function showForm(win, agent) {
     emptyText: "No model is available. Add an online provider in Providers.",
   });
   form.querySelector('[data-field="models"] legend').after(models.element);
-
 
   const libraryPrompts = agent.prompts.filter((prompt) => prompt.path);
   const promptPicker = createSearchSelect({

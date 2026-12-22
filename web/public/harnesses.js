@@ -6,6 +6,7 @@
 // agent offers For each agent. Confirm or the close button saves. See web/README.md, "Harnesses".
 import { request } from "/api.js";
 import { builtinFolder, lockBuiltin } from "/builtin-items.js";
+import { desktop } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { LIMITS, harnessAgentIds, normalizeHarness } from "/harness.js";
@@ -38,7 +39,6 @@ import { createSearchSelect } from "/search-select.js";
 import { ACCESS_LABELS, MEMORY_TYPES } from "/swarm.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
-const desktop = () => document.getElementById("desktop");
 const byName = (a, b) => a.localeCompare(b, "en", { sensitivity: "base", numeric: true });
 const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 

@@ -9,6 +9,7 @@
 // says comes from training-display.js; this module draws it and calls the routes of web/trainings-api.mjs.
 import { loadModels, modelOption } from "/agents.js";
 import { chartSvg } from "/chart-svg.js";
+import { desktop } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
 import { createSearchSelect } from "/search-select.js";
 import {
@@ -17,7 +18,6 @@ import {
 } from "/training-display.js";
 import { closeWindow, openWindow, setWindowCloseHandler, setWindowTitle } from "/window.js";
 
-const desktop = () => document.getElementById("desktop");
 const POLL_MS = 3000;
 const NEW_ID = "training-new";
 const LIVE = ["training", "stopping", "stopped"];

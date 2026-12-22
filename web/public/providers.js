@@ -4,6 +4,7 @@
 // again, a right click offers Delete, dragging reorders, and a right click on the empty view sorts the providers
 // alphabetically or puts the online ones first. Each icon carries a dot: green only when the provider is connected with a working key.
 import { request } from "/api.js";
+import { desktop } from "/desktops.js";
 import { iconItem, makeReorderable, onOpen } from "/finder-items.js";
 import { openMenu } from "/menu.js";
 import { CUSTOM, CUSTOM_APIS, PROVIDERS, catalogEntry } from "/provider-catalog.js";
@@ -23,8 +24,6 @@ export const DEFS = `
       <stop offset="1" stop-color="#BDAAF1"/>
     </linearGradient>
   </defs>`;
-
-const desktop = () => document.getElementById("desktop");
 
 /** Fill the view's item list with Add Provider and the saved providers, and keep their status current. */
 export function renderProviders(list, view) {

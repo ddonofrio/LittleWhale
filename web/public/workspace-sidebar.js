@@ -1,3 +1,4 @@
+import { desktop } from "/desktops.js";
 import { request } from "/api.js";
 import { DEFAULT_FAVORITES, LOCATION_GROUPS, readFavorites } from "/favorites.js";
 import { makeReorderable } from "/finder-items.js";
@@ -144,7 +145,7 @@ export function setupWorkspaceSidebar(body, locations, icons, openLocation) {
     items.push(index < 0
       ? { label: "Add to Favorites", action: () => save("PUT", id) }
       : { label: "Remove from Favorites", action: () => save("DELETE", id) });
-    openMenu({ host: document.getElementById("desktop"), at, items });
+    openMenu({ host: desktop(), at, items });
   }
   sidebar.addEventListener("contextmenu", (event) => {
     const button = event.target.closest("[data-location]");
