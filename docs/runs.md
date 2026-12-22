@@ -169,10 +169,20 @@ Afterwards the journal says what became of each: allowed (and for how long), rej
 
 Tools can show things in the journal, and they stay there when you open the run again:
 
-- **Files** as cards: an image inline, audio and video with a player, any other file opening in its window. A file outside the environment is named but not served.
+- **Files** an agent hands over: an HTML page running (see [below](#a-finished-page)), an image inline, audio and video with a player, any other file as a card that opens it in its window. Under each file, **Download** saves it and **Open folder** shows it in your computer's file manager. A file outside the environment is named but not served.
 - **Charts**, drawn by LittleWhale itself: bar, line, pie, doughnut, polar area, scatter, and bubble. Under **Data**, every chart shows its numbers as a table.
 - **Pages** (HTML) in a sandboxed frame with no access to LittleWhale. A page whose code would reach the network is shown only after you click **Show the page**.
 - **Research**: a research run says when it starts and when its plan is approved, and shows its report whole when done. Approving its plan is a question like any other.
+
+### A finished page
+
+When an agent hands over an HTML file, such as a game, it runs right there in the journal, read from the file on disk. It goes on while messages arrive, and starts again only when you reload LittleWhale, close the run's window, or select a harness or an agent. Drag the bottom edge of its frame to make it taller. Under it:
+
+- **The file's name** opens the page in a tab of its own.
+- **Download** saves the file, and **Copy code** copies what it holds.
+- **Open folder** shows the file in your computer's file manager. When LittleWhale runs on a computer without a desktop, or on another computer than your browser, it says so and gives you the folder's path, with **Copy the path**.
+
+In the journal and in its tab, the page is sandboxed: it has no access to LittleWhale, cannot keep anything in the browser (a game's saved high scores, say, are lost), and gets no network. A page whose code would reach the network is shown in the journal only after you click **Show the page**; opening it in its tab lets it reach the network too. The preview loads the one file: a page that needs other files beside it does not find them. Download the file, or open it from its folder, to run it without these limits. A page larger than 2 MB is not shown, only offered for download.
 
 Notes from the engine about a harness, such as an option it ignored or a tool it does not run, show in the journal once per run.
 
