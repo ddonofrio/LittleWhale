@@ -131,9 +131,9 @@ test("an agent that goes on gets its plan after five minutes, with what it had f
 
 test("at 0 the planner is there from the start, and at its largest it does not start in a day's first hours", async (t) => {
   covers(t, "smart-planner.plannerStartsAfterMinutes:min", "smart-planner.plannerStartsAfterMinutes:max");
-  for (const [plannerStartsAfterMinutes, expected] of [[0, "APAAP"], [1440, "AAAP"]]) {
+  for (const [plannerStartsAfterMinutes, planner, expected] of [[0, [plan(["One"])], "APAAP"], [1440, [], "AAAP"]]) {
     const { mount, at } = await onClock(t);
-    const h = await supervise(t, { options: { plannerStartsAfterMinutes }, lead: [at("20:00", work("a")), done("made"), say("Made.")], planner: [plan(["One"])] }, { mount });
+    const h = await supervise(t, { options: { plannerStartsAfterMinutes }, lead: [at("20:00", work("a")), done("made"), say("Made.")], planner }, { mount });
     await h.send("Make it.");
     assert.equal(order(h), expected);
   }

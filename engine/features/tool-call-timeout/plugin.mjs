@@ -22,11 +22,11 @@ export const inject = ["tools"];
 export async function apply(ctx, config) {
   const { TimeoutReason, timeoutOf } = await importDsh("util/timeout/lib/index.js");
   /** The clock of each call in progress, by its execution (the object the tool's body also receives). */
-  const clocks = new WeakMap();
-  /** The same clocks by the signal the tool's body runs with, which names the call in a side request's wait. */
-  const bySignal = new WeakMap();
+  const clocks = new Map();
   ctx.on(SIDE_WAIT, ({ signal, waiting }) => {
-    const clock = bySignal.get(signal);
+    // While a tool's body runs, its execution holds the signal it runs with, which the tool registry made from this
+    // plugin's and the caller's: that signal, not the clock's own, is what the body asks a model with.
+    const clock = [...clocks].find(([exec]) => exec.signal === signal)?.[1];
     if (waiting) clock?.hold();
     else clock?.release();
   });
@@ -38,7 +38,6 @@ export async function apply(ctx, config) {
     const upstream = exec.signal;
     exec.signal = clock.signal;
     clocks.set(exec, clock);
-    bySignal.set(clock.signal, clock);
     try {
       const result = await next();
       // Only this plugin's own timer counts; a caller's cancel, or another deadline that fired first, stays as it is.

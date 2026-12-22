@@ -17,6 +17,15 @@ export const NOTCH_MS = 30;
 /** Keys that do not repeat while held: the modifiers, and Enter, whose repeats would press a button again. */
 const NO_REPEAT = new Set(["Shift", "Control", "Alt", "Meta", "Enter"]);
 
+/** The keys of a sign, by the sign they give without Shift. */
+const SIGN_KEYS = { "-": "Minus", "=": "Equal", "[": "BracketLeft", "]": "BracketRight", "\\": "Backslash", ";": "Semicolon", "'": "Quote", "`": "Backquote", ",": "Comma", ".": "Period", "/": "Slash" };
+
+/**
+ * A key by its place on the keyboard. Playwright takes a key named by its character as that character whatever is held
+ * with it, so with Shift the page would read "a"; named by its place, it gives what a keyboard gives: "A", "!", "?".
+ */
+const placeOf = (key) => (/^[a-z]$/.test(key) ? `Key${key.toUpperCase()}` : /^\d$/.test(key) ? `Digit${key}` : SIGN_KEYS[key] ?? key);
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms)));
 
 /**
@@ -29,13 +38,14 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, Math.max(0, ms
  */
 export async function holdKeys(page, keys, ms, stopped = () => false) {
   const down = [];
+  const places = keys.map(placeOf);
   try {
-    for (const key of keys) {
+    for (const key of places) {
       down.push(key);
       await page.keyboard.down(key);
     }
     const started = Date.now();
-    const last = NO_REPEAT.has(keys.at(-1)) ? null : keys.at(-1);
+    const last = NO_REPEAT.has(places.at(-1)) ? null : places.at(-1);
     while (Date.now() - started < ms && !stopped()) {
       const held = Date.now() - started;
       const step = last && held >= REPEAT_AFTER_MS ? REPEAT_EVERY_MS : 100;

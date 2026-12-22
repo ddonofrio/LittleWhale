@@ -57,7 +57,7 @@ export function createOwnPrograms({ environment, family, base = tmpdir() }) {
   writeFileSync(join(bin, "mktemp"), mktempProgram(), { mode: 0o755 });
   writeFileSync(start, bashStart(bin));
 
-  /** The computer's processes, and the run's, without the program that asks and what it started. */
+  /** The computer's processes, the numbers of the run's, and the run's without the program that asks and what it started. */
   const look = async () => {
     const { processes, members } = await family();
     const pids = [...members].join(",");
@@ -66,7 +66,7 @@ export function createOwnPrograms({ environment, family, base = tmpdir() }) {
     const own = processes
       .filter((row) => members.has(row.pid) && commandOf.has(row.pid) && !commandOf.get(row.pid).includes(folder))
       .map((row) => ({ ...row, name: nameOf.get(row.pid) ?? "", command: commandOf.get(row.pid) }));
-    return { processes, own };
+    return { processes, members, own };
   };
 
   const show = async (args, pids, header = true) => {
@@ -87,13 +87,15 @@ export function createOwnPrograms({ environment, family, base = tmpdir() }) {
   };
 
   const answer = async (program, words, asker) => {
-    const { processes, own } = await look();
+    const { processes, members, own } = await look();
     if (program === "top") return show(TOP_ARGS, own.map((row) => row.pid));
     if (program === "ps") {
       const asked = psRequest(words);
       if (asked.error) return { status: 1, errors: asked.error };
-      const shown = await show(asked.args, own.map((row) => row.pid).filter((pid) => !asked.pids || asked.pids.includes(pid)), asked.header);
-      const others = (asked.pids ?? []).filter((pid) => !own.some((row) => row.pid === pid) && processes.some((row) => row.pid === pid));
+      // One named by its number is shown also when it is the program that asks: a bash whose only command is `ps -p $$`
+      // becomes that program, under the number it named.
+      const shown = await show(asked.args, asked.pids ? asked.pids.filter((pid) => members.has(pid)) : own.map((row) => row.pid), asked.header);
+      const others = (asked.pids ?? []).filter((pid) => !members.has(pid) && processes.some((row) => row.pid === pid));
       return { ...shown, errors: [shown.errors, ...others.map(otherProcessText)].filter(Boolean).join("\n") };
     }
     if (program === "kill") {

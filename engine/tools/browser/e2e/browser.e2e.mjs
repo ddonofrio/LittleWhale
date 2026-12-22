@@ -491,6 +491,7 @@ test("any key reaches the page's own handlers: a letter pressed, a letter held, 
       call("browser_press_key", { key: "F2" }),
       call("browser_press_key", { key: "?" }),
       call("browser_press_key", { key: "Shift+a" }),
+      call("browser_press_key", { key: "Shift+1" }),
       say("Done."),
     ],
   });
@@ -500,7 +501,7 @@ test("any key reaches the page's own handlers: a letter pressed, a letter held, 
   assert.ok(told[0].held < 500, `a press lasted ${told[0].held} ms`);
   assert.deepEqual(told[1].seen.slice(2), ["down w", "up w"]);
   assert.ok(told[1].held >= 780, `a hold of 800 ms lasted ${told[1].held} ms`);
-  assert.deepEqual(told.at(-1).seen.slice(4), ["down F2", "up F2", "down ?", "up ?", "down Shift", "down A", "up A", "up Shift"]);
+  assert.deepEqual(told.at(-1).seen.slice(4), ["down F2", "up F2", "down ?", "up ?", "down Shift", "down A", "up A", "up Shift", "down Shift", "down !", "up !", "up Shift"]);
 });
 
 test("a letter outside a field asks once on a site, as an unlabelled click does; in a password field it is refused", async (t) => {

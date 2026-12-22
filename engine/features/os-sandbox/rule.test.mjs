@@ -235,9 +235,9 @@ test("the escalation transform takes the escalation parameters out of every tool
 
 test("compile turns the platform sandbox off and gives each agent's options to the launcher", () => {
   const definition = { agents: [{ id: "lead", tools: ["bash"] }] };
-  const out = feature.compile({ definition, optionsFor: () => ({ sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" }), paths: { environment: "/w", swarmMemory: "/home/swarm-memory" }, families: [] });
+  const out = feature.compile({ definition, optionsFor: () => ({ sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, ownShell: true, outsideHardLinks: "notice", escalation: "off" }), paths: { environment: "/w", swarmMemory: "/home/swarm-memory" }, families: [] });
   assert.deepEqual(out.patch, [{ id: "sandbox", disabled: true }]);
-  assert.deepEqual(out.root[0].config.agents, { "lw-lead": { sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, outsideHardLinks: "notice", escalation: "off" } });
+  assert.deepEqual(out.root[0].config.agents, { "lw-lead": { sandbox: "os-required", sandboxReadScope: "all", sandboxReadFolders: [], gitReadOnly: false, gitWorktreeCommits: false, ownShell: true, outsideHardLinks: "notice", escalation: "off" } });
   assert.equal(out.root[0].config.engineHome, "/home");
   assert.equal(out.gateway.length, 1);
 });

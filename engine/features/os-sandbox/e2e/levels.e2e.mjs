@@ -13,6 +13,10 @@ import { call, covers, harness, say, test, toolResults } from "../../../testing/
 import { DENIED_FOR_GOOD } from "../rule.mjs";
 
 const FEATURES = ["os-sandbox"];
+
+// The commands here have the home of whoever runs the tests, whose git configuration the sandbox does not let them read.
+process.env.GIT_CONFIG_GLOBAL = "/dev/null";
+
 const skip = process.platform !== "darwin" && "the OS sandbox is tested on macOS";
 
 /** One bash call's spec. */
@@ -239,7 +243,7 @@ test("with gitReadOnly and escalation off, a git commit fails with a permission 
   makeRepository(h.folder);
   await h.send("Commit.");
   const { text } = resultsOf(h)[0];
-  assert.match(text, /Operation not permitted/);
+  assert.match(text, /\.git\/[^\n]*Operation not permitted/);
   assert.doesNotMatch(text, /committed/);
   assert.equal(commits(h.folder), 1);
 });
@@ -336,7 +340,7 @@ test("with escalation off, a background command the sandbox refuses is told so w
   });
   await h.send("Write outside.");
   const sent = JSON.stringify(h.requests().at(-1).body);
-  assert.match(toolResults(h.requests()[2]).at(-1).text, new RegExp(DENIED_FOR_GOOD.command.replace(/[[\]]/g, "\\$&")));
+  assert.match(toolResults(h.requests()[2]).at(-1).text, new RegExp(DENIED_FOR_GOOD.command.replace(/[[\]$]/g, "\\$&")));
   assert.match(sent, /background job [^"]*exit code: 1; [^"]*it stays refused/, "the notice of the second job's end");
   assert.doesNotMatch(sent, OFFER);
 });
@@ -484,6 +488,36 @@ test("with ownShell, ps and pgrep show a process an earlier command left running
   assert.equal(other.exitCode ?? other.signalCode, null);
   assert.match(stopped, /status=0[\s\S]*status=1/);
   assert.match(ended, /job ended\n\s*1$/m);
+});
+
+test("with ownShell, nothing a command does stops a process outside the run, not even with the strongest signal", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:on", "os-sandbox#own-processes");
+  // The outside process leads a group of its own, so that naming the group reaches no other.
+  const other = spawn("/bin/sleep", ["313"], { stdio: "ignore", detached: true });
+  t.after(() => other.kill("SIGKILL"));
+  const h = await run(t, [
+    `kill -9 ${other.pid}; echo "kill=$?"; kill -9 -- -${other.pid}; echo "group=$?"; builtin kill -9 ${other.pid}; echo "builtin=$?"; /bin/kill -9 ${other.pid}; echo "system=$?"`,
+    `printf 'kill -9 %s\\n' ${other.pid} > stop.sh; sh stop.sh; echo "script=$?"; killall -9 sleep; echo "killall=$?"; pkill -9 -f 'sleep 313'; echo "pkill=$?"`,
+    `python3 -c 'import os; os.kill(${other.pid}, 9)'; echo "program=$?"; python3 -c 'import os; os.killpg(${other.pid}, 9)'; echo "its group=$?"`,
+  ], OWN_SHELL);
+  await h.send("Stop it.");
+  const text = resultsOf(h).map((result) => result.text).join("\n");
+  for (const way of ["kill", "group", "builtin", "system", "script", "killall", "pkill", "program", "its group"]) assert.match(text, new RegExp(`^${way}=[1-9]`, "m"), way);
+  assert.equal(other.exitCode ?? other.signalCode, null);
+  process.kill(other.pid, 0);
+});
+
+test("with ownShell, a process a command starts in a session of its own is stopped by that command, and a script's own kill stops what the script started", { skip }, async (t) => {
+  covers(t, "os-sandbox.ownShell:on", "os-sandbox#own-processes");
+  const apart = "import os, sys, time\nif os.fork(): os._exit(0)\nos.setsid()\nif os.fork(): os._exit(0)\nopen('apart.txt', 'w').write(str(os.getpid()))\ntime.sleep(20)\n";
+  const h = await run(t, [
+    'python3 apart.py > /dev/null 2>&1 < /dev/null; until [ -s apart.txt ]; do sleep 0.1; done; kill $(cat apart.txt); echo "apart=$?"; sleep 0.3; /bin/kill -0 $(cat apart.txt) 2> /dev/null; echo "there=$?"',
+    'sh own.sh; echo "script=$?"',
+  ], { ...OWN_SHELL, files: { "apart.py": apart, "own.sh": "sleep 20 &\nkill $! && ! wait $!\n" } });
+  await h.send("Start and stop.");
+  const [first, second] = resultsOf(h).map(({ text }) => text);
+  assert.match(first, /apart=0\nthere=1/);
+  assert.match(second, /script=0/);
 });
 
 test("without ownShell, ps does not run", { skip }, async (t) => {

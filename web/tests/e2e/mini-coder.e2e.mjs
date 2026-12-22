@@ -116,7 +116,7 @@ test("with no provider, the chat opens at once and a provider and model are set 
   const { providers } = await api("GET", "/api/providers");
   assert.deepEqual(providers.map((item) => [item.name, item.kind, item.baseURL]), [["My computer", "custom", model.baseURL]]);
   assert.deepEqual([(await keptModel()).providerId, (await keptModel()).modelId], [providers[0].id, "qwen-small"]);
-  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await page.waitForFunction(() => document.querySelector(".mini-coder .run-send")?.disabled === false);
   assert.equal(await box.inputValue(), "Create a playable falling-block puzzle game.");
   assert.deepEqual(await runs(), [], "nothing runs before the first message");
 
@@ -170,7 +170,7 @@ test("with a provider and a model in place, the chat goes on, and a new one asks
   assert.equal(await win.getByLabel("Provider", { exact: true }).evaluate((el) => el.selectedOptions[0].text), "My computer");
   await win.getByRole("button", { name: "New chat" }).click();
   await win.getByRole("heading", { name: "What do you want to build?" }).waitFor();
-  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await page.waitForFunction(() => document.querySelector(".mini-coder .run-send")?.disabled === false);
   assert.equal(await panel.isVisible(), false);
   await box.fill("Something else.");
   await send.click();
@@ -218,7 +218,7 @@ test("a folder chosen in the footer is where the next chats work, until a new fo
     await win.getByRole("button", { name: "New chat" }).click();
     await win.getByRole("heading", { name: "What do you want to build?" }).waitFor();
     await box.fill(text);
-    await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+    await page.waitForFunction(() => document.querySelector(".mini-coder .run-send")?.disabled === false);
     await send.click();
   };
   const latest = async () => (await runs()).find((run) => run.status === "running");
@@ -252,7 +252,7 @@ test("a folder chosen in the footer is where the next chats work, until a new fo
   await page.reload();
   await page.getByRole("button", { name: /^Mini Coder/ }).click();
   await folder.getByText("my-project").waitFor();
-  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await page.waitForFunction(() => document.querySelector(".mini-coder .run-send")?.disabled === false);
   await rm(project, { recursive: true });
   const count = (await runs()).length;
   await box.fill("Is it there?");
@@ -265,7 +265,7 @@ test("a folder chosen in the footer is where the next chats work, until a new fo
   await note.getByRole("button", { name: "Use a new folder each chat" }).click();
   await folder.getByText("New folder").waitFor();
   assert.equal((await keptOptions()).folder, null);
-  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await page.waitForFunction(() => document.querySelector(".mini-coder .run-send")?.disabled === false);
   await send.click();
   await answered(win, "Heard: another task.");
   assert.equal(basename(dirname(await folderOf(await latest()))), "environments");

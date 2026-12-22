@@ -136,7 +136,7 @@ test("the plan of the lead and its subagents is above the journal's messages and
   const page = await openPage(t);
   const chat = await openChat(page);
   assert.equal(await planIn(chat).count(), 0, "nothing before there is a plan");
-  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await page.waitForFunction(() => document.querySelector(".mini-coder .run-send")?.disabled === false);
   await chat.getByLabel("Message").fill("Build me a small house.");
   await chat.getByLabel("Message").press("Enter");
 
