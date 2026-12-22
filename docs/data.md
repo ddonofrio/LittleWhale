@@ -11,7 +11,7 @@ LittleWhale keeps everything you create in its home folder, `~/.littlewhale`. Se
 | `swarms.json` | Your swarms |
 | `harnesses.json` | Your harnesses |
 | `workflows.json` | Your workflows |
-| `workflow-options.json` | Each workflow's [options](workflows.md#options), predefined ones included: the model its agents without one run on, among them the Workflow Wizard's and those of the Kanban boards' teams. A version before kept the wizard's in `wizard.json`, which the server takes over once and removes |
+| `workflow-options.json` | Each workflow's [options](workflows.md#options), predefined ones included: the model its agents without one run on, among them the Workflow Wizard's and those of the Kanban boards' teams, and the [folder](mini-coder.md#the-folder) you chose for Mini Coder's chats. A version before kept the wizard's in `wizard.json`, which the server takes over once and removes |
 | `runs.json` | Runs, but for those a board launched once they have ended, which go to their board's `runs/` |
 | `log-groups.json` | Log groups |
 | `environments.json` | Saved environments. The environments a board makes for its teams' runs are not listed in the interface, and their records are removed once no run uses them |

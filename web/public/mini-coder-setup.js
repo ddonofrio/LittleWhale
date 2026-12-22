@@ -31,11 +31,11 @@ export function servedModels(vendors, providerId) {
 /**
  * Where the chat's set-up is. `step` is what is missing: "provider" (none is saved), "checking" (the providers have
  * not answered yet), "offline" (`reason` says why), "model" (none chosen, or the kept one is not served: `lost` names
- * it), or "ready". `provider` is the one shown: the one just picked, else the kept model's, else the first online.
- * @param {{ providers: object[], status: object | null, vendors: object[], kept: object | null, picked: string | null }} state
+ * it), "folder" (the folder chosen for the chats cannot be used, `folderLost`), or "ready". `provider` is the one shown: the one just picked, else the kept model's, else the first online.
+ * @param {{ providers: object[], status: object | null, vendors: object[], kept: object | null, picked: string | null, folderLost?: boolean }} state
  *   `status` and `vendors` as `GET /api/providers/status` and `GET /api/models` answer; `status` null while asked
  */
-export function chatSetup({ providers, status, vendors, kept, picked }) {
+export function chatSetup({ providers, status, vendors, kept, picked, folderLost = false }) {
   const byId = (id) => providers.find((item) => item.id === id);
   const provider = byId(picked) ?? byId(kept?.providerId) ?? providers.find((item) => status?.[item.id]?.online) ?? providers[0] ?? null;
   const own = kept && kept.providerId === provider?.id ? kept : null;
@@ -46,5 +46,18 @@ export function chatSetup({ providers, status, vendors, kept, picked }) {
   if (!state.online) return { ...setup, step: "offline", model: own, reason: state.reason ?? null };
   const served = { ...setup, ...servedModels(vendors, provider.id) };
   const found = own && served.models.find((item) => item.entry.modelId === own.modelId);
-  return found ? { ...served, step: "ready", model: own, listed: found.model } : { ...served, step: "model", lost: own?.name ?? null };
+  return found ? { ...served, step: folderLost ? "folder" : "ready", model: own, listed: found.model } : { ...served, step: "model", lost: own?.name ?? null };
 }
+
+/**
+ * The environment a chat is launched in, as `POST /api/runs` takes one: a new one named for the chat when no folder is
+ * chosen; else the one saved for that folder, or a first one named as the folder.
+ */
+export function launchPlace(folder, environments, chatName) {
+  if (!folder) return { name: chatName };
+  const saved = environments.find((item) => item.folder === folder);
+  return saved ? { id: saved.id } : { name: folder.split("/").filter(Boolean).at(-1) ?? folder, folder };
+}
+
+/** Whether the next chat works elsewhere than one in `current`; `root` is where the chats' own new folders are. */
+export const folderChanges = (folder, current, root) => (folder ? folder !== current : !current.startsWith(`${root}/`));

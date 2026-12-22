@@ -5300,7 +5300,7 @@ button.training-mark {
 }
 .mini-coder-panel .finder-title { display: none; }
 .mini-coder-panel .provider-form { margin: 0 auto; }
-.mini-coder-panel .chips { display: none; }
+.mini-coder-panel :is(.chips, .run-folder-row) { display: none; }
 .mini-coder-panel .provider-form-note { margin: 0 0 12px; }
 .mini-coder-error {
   margin: 0;

@@ -254,6 +254,13 @@ function inside(folder, path) {
   return full.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 }
 
+/** A folder the user typed: "~/" is their home folder; anything else must be an absolute path. */
+export function toFolder(value) {
+  if (typeof value !== "string" || !value.trim() || value.length > LIMITS.folder) return null;
+  const folder = value.trim().replace(/^~(?=$|\/)/, homedir());
+  return isAbsolute(folder) ? normalize(folder) : null;
+}
+
 /**
  * The runs API. It gets what the server shares: its home folder, how it reads a request body and answers, writes a
  * state file, serializes updates (`serialize`), reads the saved workflows, its engine (`engine`, a function that
@@ -957,13 +964,6 @@ export function runsApi({ home, readJson, json, writeState, serialize, readWorkf
       };
     });
     return { status: 200, body: { schedules } };
-  }
-
-  /** A folder the user typed: "~/" is their home folder; anything else must be an absolute path. */
-  function toFolder(value) {
-    if (typeof value !== "string" || !value.trim() || value.length > LIMITS.folder) return null;
-    const folder = value.trim().replace(/^~(?=$|\/)/, homedir());
-    return isAbsolute(folder) ? normalize(folder) : null;
   }
 
   /**

@@ -1,15 +1,17 @@
 // Mini Coder: a chat with LittleWhale's coding agent, opened from User View. It is a simpler face on what Advanced View
 // shows, and keeps nothing of its own: a chat is a run of the predefined workflow (runs-api.mjs), drawn by the run's own
 // view as a chat (`mountRun`, run-view.js); its provider is a saved provider; its model is the workflow's Model option
-// (workflow-model.js). The first message launches the run, in a new environment folder, so nothing exists before it.
+// (workflow-model.js), and so is the folder its chats work in. The first message launches the run, in that folder's
+// environment or, with none chosen, in a new one, so nothing exists before it.
 // The footer shows the provider and the model and, when something is missing, asks for that alone, in a panel over the
-// chat: the provider directory and form of the Providers view (providers.js), or that provider's models. Opening Mini
-// Coder again goes on with the chat in progress; New chat stops it, since a workflow has one run of the user at a time.
+// chat: the provider directory and form of the Providers view (providers.js), that provider's models, or the folder
+// picker (folder-picker.js). Opening Mini Coder again goes on with the chat in progress; New chat stops it, since a workflow has one run of the user at a time.
 import { modelOption } from "/agents.js";
 import { request } from "/api.js";
 import { desktop } from "/desktops.js";
 import { confirmDialog } from "/dialog.js";
-import { MINI_CODER_WORKFLOW, activeChat, chatSetup } from "/mini-coder-setup.js";
+import { folderField } from "/folder-picker.js";
+import { MINI_CODER_WORKFLOW, activeChat, chatSetup, folderChanges, launchPlace } from "/mini-coder-setup.js";
 import { openModelSettings } from "/model-settings.js";
 import { CUSTOM } from "/provider-catalog.js";
 import { fillPicker, offlineReason, providerForm } from "/providers.js";
@@ -39,12 +41,13 @@ export function openMiniCoder() {
   body.innerHTML = `
     <div class="mini-coder-chat"></div>
     <footer class="mini-coder-foot">
-      <div class="mini-coder-setup" role="group" aria-label="Provider and model">
+      <div class="mini-coder-setup" role="group" aria-label="Provider, model, and folder">
         <span class="mini-coder-dot" aria-hidden="true"></span>
         <select aria-label="Provider"></select>
         <button type="button" data-action="add"></button>
         <button type="button" data-action="model" aria-haspopup="dialog" aria-expanded="false"></button>
         <button type="button" class="mini-coder-small" data-action="tune" aria-label="Model settings" title="Model settings: temperature, sampling, and reasoning">⚙</button>
+        <button type="button" data-action="folder" aria-haspopup="dialog"></button>
         <button type="button" data-action="new">New chat</button>
       </div>
       <p class="mini-coder-note" role="status"></p>
@@ -65,6 +68,7 @@ export function openMiniCoder() {
   let run = null; // the run shown, as last seen
   let stopRun = null; // what stops drawing it
   let startedOn = null; // the model the workflow kept when that run was first shown here
+  let place = null; // where that run works: {folder, root}, root holding the chats' own new folders
   let left = null; // the run New chat has just left, still listed for a moment
   let problem = ""; // why the last thing asked was refused
 
@@ -80,6 +84,7 @@ export function openMiniCoder() {
     chat.replaceChildren(holder);
     run = initial;
     startedOn = kept();
+    readPlace(initial);
     stopRun = mountRun(holder, initial.id, { initial, chat: true, onRun: (latest) => {
       run = latest;
       draw();
@@ -90,6 +95,16 @@ export function openMiniCoder() {
     textarea.dispatchEvent(new Event("input"));
   }
 
+  /** Read which folder a run works in, for the footer's note. */
+  async function readPlace(shown) {
+    place = null;
+    const { environments, root } = await request("GET", "/api/environments").catch(() => ({ environments: [] }));
+    const found = environments.find((item) => item.id === shown.environmentId);
+    if (!found || run?.id !== shown.id) return;
+    place = { folder: found.folder, root };
+    draw();
+  }
+
   function showFresh() {
     stopRun?.();
     stopRun = null;
@@ -98,7 +113,7 @@ export function openMiniCoder() {
       <div class="mini-coder-fresh">
         <div class="mini-coder-welcome">
           <h3>What do you want to build?</h3>
-          <p>Say it in your own words. Mini Coder plans the work, hands it to helpers, and answers here. Each chat works in a new folder of its own.</p>
+          <p>Say it in your own words. Mini Coder plans the work, hands it to helpers, and answers here. It works in the folder shown below.</p>
         </div>
         ${composerHtml()}
       </div>`;
@@ -115,12 +130,16 @@ export function openMiniCoder() {
     problem = "";
     try {
       await answered();
+      await checkFolder();
       if (setup().step !== "ready") {
+        draw();
         askMissing();
         return false;
       }
       const name = defaultRunName(workflow.name);
-      const launched = await call("POST", "/api/runs", { workflowId: workflow.id, name, logGroup: { name }, environment: { name } }).catch(() => refused);
+      const saved = folder() ? await call("GET", "/api/environments").catch(() => refused) : null;
+      const environment = launchPlace(folder(), saved?.body.environments ?? [], name);
+      const launched = await call("POST", "/api/runs", { workflowId: workflow.id, name, logGroup: { name }, environment }).catch(() => refused);
       if (!launched.ok) {
         problem = launched.body.error ?? "The chat could not start.";
         draw();
@@ -166,7 +185,17 @@ export function openMiniCoder() {
   let asking = 0;
 
   const kept = () => workflow?.options?.model ?? null;
-  const setup = () => chatSetup({ providers: providers ?? [], status, vendors, kept: kept(), picked });
+  const folder = () => workflow?.options?.folder ?? null;
+  const folderName = (path) => path.split("/").filter(Boolean).at(-1) ?? path;
+  let folderLost = false; // the chosen folder is gone or cannot be read
+  const setup = () => chatSetup({ providers: providers ?? [], status, vendors, kept: kept(), picked, folderLost });
+
+  /** Look whether the chosen folder is there: the server answers the nearest one that is. */
+  async function checkFolder() {
+    const path = folder();
+    const answer = path ? await call("GET", `/api/folders?path=${encodeURIComponent(path)}`).catch(() => null) : null;
+    if (path === folder()) folderLost = Boolean(path && answer && answer.body.path !== path);
+  }
 
   /** Read the providers, what they serve, and the workflow's kept model, and draw what they answer. */
   function askAgain() {
@@ -185,6 +214,8 @@ export function openMiniCoder() {
         if (!newest()) return;
         status = states;
         vendors = models.vendors;
+        await checkFolder();
+        if (!newest()) return;
       } catch (error) {
         console.warn("LittleWhale: could not read the providers and models.", error);
         if (newest()) problem = "The providers could not be read. Is LittleWhale's server running?";
@@ -222,10 +253,14 @@ export function openMiniCoder() {
     if (now.provider) providerSelect.value = now.provider.id;
     dot.dataset.online = String(Boolean(status?.[now.provider?.id]?.online));
     button("model").hidden = none;
-    button("model").disabled = !["model", "ready"].includes(now.step);
+    button("model").disabled = !["model", "folder", "ready"].includes(now.step);
     button("model").textContent = now.model?.name ?? "Choose a model";
     button("model").classList.toggle("primary", now.step === "model" && now.models.length > 0);
     button("tune").hidden = !now.listed;
+    button("folder").hidden = !workflow;
+    button("folder").textContent = folder() ? folderName(folder()) : "New folder";
+    button("folder").title = folder() ?? "Each chat works in a new folder of its own. Click to choose one.";
+    button("folder").setAttribute("aria-label", `Working folder: ${button("folder").textContent}`);
     // While a run is shown, its composer is the run's; before that, sending waits for what is missing.
     const sendButton = chat.querySelector(".mini-coder-fresh .run-send");
     if (sendButton) sendButton.disabled = now.step !== "ready";
@@ -258,7 +293,17 @@ export function openMiniCoder() {
         kind = "problem";
         action("Check again", askAgain);
       } else if (now.step === "model") text = now.lost ? `${now.provider.name} no longer serves ${now.lost}. Choose another model.` : `Choose one of ${now.provider.name}'s models.`;
-      else if (going() && startedOn && !sameModel(startedOn, kept())) text = `This chat goes on with ${startedOn.name}. ${kept().name} answers from the next chat.`;
+      else if (now.step === "folder") {
+        text = `${folder()} cannot be found.`;
+        kind = "problem";
+        action("Choose another folder", showFolder);
+        action("Use a new folder each chat", () => chooseFolder(null));
+      } else if (going()) {
+        const next = [];
+        if (startedOn && !sameModel(startedOn, kept())) next.push(`This chat goes on with ${startedOn.name}. ${kept().name} answers from the next chat.`);
+        if (place && folderChanges(folder(), place.folder, place.root)) next.push(`This chat goes on in ${folderName(place.folder)}. The next chat works in ${folder() ? folderName(folder()) : "a new folder"}.`);
+        text = next.join(" ");
+      }
     }
     const drawn = JSON.stringify([text, kind, now.provider?.id, actions.length]);
     if (note.dataset.drawn === drawn) return;
@@ -290,6 +335,19 @@ export function openMiniCoder() {
     closePanel();
   }
 
+  /** Keep the folder the next chats work in; null gives each a new one. */
+  async function chooseFolder(path) {
+    problem = "";
+    const answer = await call("PUT", `/api/workflows/${MINI_CODER_WORKFLOW}/options`, { folder: path }).catch(() => refused);
+    if (answer.ok) {
+      workflow = { ...workflow, options: answer.body };
+      folderLost = false;
+      document.dispatchEvent(new Event("workflows-changed"));
+    } else problem = answer.body.error ?? "The folder could not be kept.";
+    draw();
+    closePanel();
+  }
+
   /** A provider picked or added: its only model is taken as the choice, several are offered. */
   async function usePicked(id) {
     picked = id;
@@ -305,6 +363,7 @@ export function openMiniCoder() {
   providerSelect.addEventListener("change", () => usePicked(providerSelect.value));
   button("add").addEventListener("click", () => showDirectory());
   button("model").addEventListener("click", () => (panel.hidden || panel.dataset.shows !== "models" ? showModels() : closePanel()));
+  button("folder").addEventListener("click", () => (panel.hidden || panel.dataset.shows !== "folder" ? showFolder() : closePanel()));
   button("tune").addEventListener("click", () => {
     const { listed } = setup();
     if (listed) openModelSettings(listed);
@@ -358,6 +417,20 @@ export function openMiniCoder() {
     });
     panelBody.append(select.element);
     select.element.querySelector("input").focus();
+  }
+
+  /** LittleWhale's folder picker, already open; its text field is left out (desktop.css). */
+  function showFolder() {
+    openPanel("folder", "Working folder");
+    const error = Object.assign(document.createElement("p"), { className: "mini-coder-error" });
+    error.setAttribute("role", "alert");
+    const field = folderField({ value: folder() ?? "", onError: (text) => (error.textContent = text), onChange: () => chooseFolder(field.input.value) });
+    field.element.querySelector('[data-picker="cancel"]').addEventListener("click", closePanel);
+    const own = Object.assign(document.createElement("button"), { type: "button", className: "form-button", textContent: "A new folder each chat", hidden: !folder() });
+    own.addEventListener("click", () => chooseFolder(null));
+    panelBody.append(field.element, error, own);
+    field.element.querySelector('[data-action="browse"]').click();
+    panel.querySelector(".mini-coder-panel-close").focus();
   }
 
   function showDirectory() {

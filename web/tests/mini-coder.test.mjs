@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readBuiltins } from "../builtins.mjs";
-import { MINI_CODER_WORKFLOW, activeChat, chatSetup, servedModels } from "../public/mini-coder-setup.js";
+import { MINI_CODER_WORKFLOW, activeChat, chatSetup, folderChanges, launchPlace, servedModels } from "../public/mini-coder-setup.js";
 
 const local = { id: "p1", name: "LM Studio" };
 const cloud = { id: "p2", name: "Cloud" };
@@ -64,6 +64,28 @@ test("models that do not call tools are left out and counted", () => {
   const { models, toolless } = servedModels(vendors, "p1");
   assert.deepEqual([models.map((item) => item.entry.name), toolless], [["Small"], 1]);
   assert.equal(setup({ kept: { ...kept, modelId: "chatty" } }).step, "model");
+});
+
+test("a chosen folder that cannot be used is asked for once the model is in place", () => {
+  assert.equal(setup({ kept, folderLost: true }).step, "folder");
+  assert.equal(setup({ kept, folderLost: true }).listed.key, "a", "the model stays in reach");
+  assert.equal(setup({ folderLost: true }).step, "model");
+});
+
+test("a chat with no folder chosen gets a new environment, and one with a folder the environment saved for it, or a first one", () => {
+  const environments = [{ id: "e1", name: "Site", folder: "/code/site" }];
+  assert.deepEqual(launchPlace(null, environments, "Mini Coder 1"), { name: "Mini Coder 1" });
+  assert.deepEqual(launchPlace("/code/site", environments, "Mini Coder 1"), { id: "e1" });
+  assert.deepEqual(launchPlace("/code/game", environments, "Mini Coder 1"), { name: "game", folder: "/code/game" });
+  assert.deepEqual(launchPlace("/", environments, "Mini Coder 1"), { name: "/", folder: "/" });
+});
+
+test("the next chat works elsewhere when the kept folder is not the one of the chat in progress", () => {
+  const root = "/home/environments";
+  assert.equal(folderChanges(null, `${root}/chat`, root), false, "a new folder each chat, as this one had");
+  assert.equal(folderChanges("/code/site", "/code/site", root), false);
+  assert.equal(folderChanges("/code/site", `${root}/chat`, root), true);
+  assert.equal(folderChanges(null, "/code/site", root), true);
 });
 
 test("the chat in progress is the user's active run of the workflow", () => {

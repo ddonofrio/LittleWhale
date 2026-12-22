@@ -2,14 +2,14 @@
 // layout (icon positions and favorite locations) on disk behind /api/desktop, the inference providers behind /api/providers, and the
 // models those providers serve behind /api/models, the agents behind /api/agents, the swarms behind /api/swarms,
 // the harnesses behind /api/harnesses, the workflows behind /api/workflows with each one's options (the model its
-// agents without one run on, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), Kanban boards behind /api/boards (boards-api.mjs),
+// agents without one run on and Mini Coder's folder, kept in workflow-options.json), their runs behind /api/runs (runs-api.mjs), Kanban boards behind /api/boards (boards-api.mjs),
 // Agent training's trainings and problem sets behind /api/trainings and /api/problem-sets (trainings-api.mjs), and the prompt and tool libraries behind /api/prompts and /api/tools.
 // The server starts one engine (engine/index.mjs) on the LittleWhale home folder, which runs the harnesses of every
 // run, and the trainer (trainer.mjs), which runs the trainings on it; it closes both when it stops.
 // POST /api/reset deletes all of it but the providers, which {"providers": true} deletes too.
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ import { isOldHarness, normalizeHarness } from "./public/harness.js";
 import { completeAgentOptions, completeOptions, optionRegistry } from "./public/harness-options.js";
 import { normalizeSwarm } from "./public/swarm.js";
 import { normalizeWorkflow } from "./public/workflow.js";
-import { runsApi } from "./runs-api.mjs";
+import { runsApi, toFolder } from "./runs-api.mjs";
 import { SOURCE_ROOT, WIZARD, readBuiltins } from "./builtins.mjs";
 import { isActive } from "./public/run.js";
 import { wizardApi } from "./wizard-api.mjs";
@@ -1317,10 +1317,11 @@ async function updateHarnesses(change) {
  *   DELETE /api/workflows/<id>      remove one, with its options and the person's trainings of it: {deleted, trainings
  *                                   (how many went)}; 409 while one of them runs
  *   PUT    /api/workflows/order     reorder from {ids: [...]}
- *   PUT    /api/workflows/<id>/options  keep its options from {model}: a model entry as an agent's, or null to forget
- *                                   it; answers the options. A predefined workflow has options too
+ *   PUT    /api/workflows/<id>/options  keep its options from {model}, {folder}, or both: a model entry as an agent's,
+ *                                   the absolute path of a folder there is, or null to forget one; answers the
+ *                                   options. A predefined workflow has options too
  * Each listed workflow also says `agentsWithoutModel` (the names of its agents that have no model, each once) and
- * `options` ({model}: the model they run on, or null), and GET and the order's answer add `trainings` (its trainings,
+ * `options` ({model, folder}: the model they run on and the folder Mini Coder's chats work in, each or null), and GET and the order's answer add `trainings` (its trainings,
  * trainings-api.mjs) and `trainedFor` (the keys of the models its trainings in use were made for). A POST may name `optionsFrom`, a workflow whose options the
  * new one takes a copy of, as a duplicate does. Options belong to the user, never to the workflow's definition.
  */
@@ -1332,15 +1333,15 @@ async function workflowsApi(req, res, path) {
   const optionsRoute = WORKFLOW_OPTIONS_ROUTE.exec(path);
   if (optionsRoute && req.method === "PUT") {
     const body = await readJson(req);
-    if (!body || typeof body !== "object" || Array.isArray(body) || body.model === undefined) {
-      json(res, 400, { error: MODEL_SHAPE });
+    if (!body || typeof body !== "object" || Array.isArray(body) || (body.model === undefined && body.folder === undefined)) {
+      json(res, 400, { error: OPTIONS_SHAPE });
       return;
     }
     if (!(await listWorkflows()).some((workflow) => workflow.id === optionsRoute[1])) {
       json(res, 404, { error: "No such workflow." });
       return;
     }
-    const kept = await keepWorkflowModel(optionsRoute[1], body.model);
+    const kept = await keepWorkflowOptions(optionsRoute[1], { model: body.model, folder: body.folder });
     if (kept.error) json(res, 400, { error: kept.error });
     else json(res, 200, kept.options);
     return;
@@ -1417,7 +1418,7 @@ async function knownForWorkflows() {
 
 /**
  * The predefined workflows, marked `builtin`, then the user's own, each with the names of its agents without a model
- * (`agentsWithoutModel`) and its options (`options`: {model}).
+ * (`agentsWithoutModel`) and its options (`options`: {model, folder}).
  */
 async function listWorkflows() {
   const [harnesses, swarms, agents, options] = await Promise.all([listHarnesses(), listSwarms(), listAgents(), readWorkflowOptions()]);
@@ -1428,7 +1429,7 @@ async function listWorkflows() {
   });
   return [...builtins, ...(await readWorkflows(known))].map((workflow) => {
     const needs = workflowModelNeeds(workflow, harnesses, swarms, agents);
-    return { ...workflow, agentsWithoutModel: needs.agents, needsModel: needs.needed, options: { model: options[workflow.id]?.model ?? null } };
+    return { ...workflow, agentsWithoutModel: needs.agents, needsModel: needs.needed, options: listedOptions(options[workflow.id]) };
   });
 }
 
@@ -1462,6 +1463,8 @@ function workflowModelNeeds(workflow, harnesses, swarms, agents) {
 
 const MODEL_SHAPE =
   'Expected {"model": {"providerId", "modelId", "name", "vendor", "providerName", "effort"}}, a model as an agent keeps one, or {"model": null} to forget it.';
+const FOLDER_SHAPE = 'Expected {"folder": "/absolute/path"}, a folder there is, or {"folder": null} to forget it.';
+const OPTIONS_SHAPE = `${MODEL_SHAPE} ${FOLDER_SHAPE}`;
 
 /** A model entry checked as an agent's is (`toAgentFields`); null when it is not well formed. */
 function toModelEntry(value) {
@@ -1470,9 +1473,9 @@ function toModelEntry(value) {
 }
 
 /**
- * Every workflow's options, by workflow id, from workflow-options.json: `{model}`, the model its agents without one
- * run on. Options belong to the user, not to the workflow, so predefined workflows have them too.
- * @returns {Promise<Record<string, { model: object }>>}
+ * Every workflow's options, by workflow id, from workflow-options.json: `{model, folder}`, the model its agents without
+ * one run on and the folder Mini Coder's chats work in, each only when one is kept. Options belong to the user, not to the workflow, so predefined workflows have them too.
+ * @returns {Promise<Record<string, { model?: object, folder?: string }>>}
  */
 async function readWorkflowOptions() {
   let stored;
@@ -1484,7 +1487,8 @@ async function readWorkflowOptions() {
   const options = {};
   for (const [id, value] of Object.entries(stored?.workflows && typeof stored.workflows === "object" ? stored.workflows : {})) {
     const model = toModelEntry(value?.model);
-    if (UUID.test(id) && model) options[id] = { model };
+    const folder = toFolder(value?.folder);
+    if (UUID.test(id) && (model || folder)) options[id] = { ...(model ? { model } : {}), ...(folder ? { folder } : {}) };
   }
   return options;
 }
@@ -1500,18 +1504,39 @@ async function updateWorkflowOptions(change) {
   return result;
 }
 
+/** A workflow's kept options as its listing and their change answer them. */
+function listedOptions(kept) {
+  return { model: kept?.model ?? null, folder: kept?.folder ?? null };
+}
+
 /**
- * Keep `value` as the model of a workflow's agents without one, or forget it with null. Resolves with `{options}`, or
- * `{error}` when the model is not well formed. The Workflow Wizard's dialog keeps its own here.
+ * Keep the options `given` for a workflow: `model`, the model of its agents without one, and `folder`, the folder Mini
+ * Coder's chats work in; null forgets one, and one left out stays as it is. Resolves with `{options}`, or `{error}`,
+ * keeping nothing, when the model is not well formed or the folder is not one there is.
  */
-async function keepWorkflowModel(workflowId, value) {
-  const model = value === null ? null : toModelEntry(value);
-  if (value !== null && !model) return { error: MODEL_SHAPE };
-  await updateWorkflowOptions((all) => {
-    if (model) all[workflowId] = { ...all[workflowId], model };
+async function keepWorkflowOptions(workflowId, given) {
+  const change = {};
+  if (given.model !== undefined) {
+    change.model = given.model === null ? null : toModelEntry(given.model);
+    if (given.model !== null && !change.model) return { error: MODEL_SHAPE };
+  }
+  if (given.folder !== undefined) {
+    change.folder = given.folder === null ? null : toFolder(given.folder);
+    if (given.folder !== null && !change.folder) return { error: FOLDER_SHAPE };
+    if (change.folder && !(await stat(change.folder).then((info) => info.isDirectory(), () => false))) return { error: `${change.folder} is not a folder that can be read.` };
+  }
+  const options = await updateWorkflowOptions((all) => {
+    const kept = Object.fromEntries(Object.entries({ ...all[workflowId], ...change }).filter(([, value]) => value !== null));
+    if (Object.keys(kept).length) all[workflowId] = kept;
     else delete all[workflowId];
+    return listedOptions(kept);
   });
-  return { options: { model } };
+  return { options };
+}
+
+/** Keep `model` as a workflow's Model option, or forget it with null, as a launch and the Workflow Wizard's dialog do. */
+function keepWorkflowModel(workflowId, model) {
+  return keepWorkflowOptions(workflowId, { model });
 }
 
 /**

@@ -3,9 +3,9 @@
 // shows; and with those in place nothing is asked again. The browser is a Chrome or Chromium of this machine, driven by
 // the Playwright of DeepSeek Harness: without either, the tests are skipped and say so.
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { importDshDependencyOf } from "../../../engine/runtime/dsh.mjs";
 import { call, say, startScriptedModel, toolNames, toolResults } from "../../../engine/testing/scripted-model/index.mjs";
@@ -54,7 +54,10 @@ const api = async (method, path, body) => {
   assert.ok(response.ok, `${method} ${path}: ${response.status}`);
   return response.json();
 };
-const keptModel = async () => (await api("GET", "/api/workflows")).workflows.find((item) => item.id === MINI_CODER_WORKFLOW).options.model;
+const keptOptions = async () => (await api("GET", "/api/workflows")).workflows.find((item) => item.id === MINI_CODER_WORKFLOW).options;
+const keptModel = async () => (await keptOptions()).model;
+/** The folder a run works in. */
+const folderOf = async (run) => (await api("GET", "/api/environments")).environments.find((item) => item.id === run.environmentId).folder;
 const runs = async () => (await api("GET", "/api/runs")).runs.filter((run) => run.workflowId === MINI_CODER_WORKFLOW);
 
 /** Open LittleWhale in a browser of its own, and Mini Coder from its shortcut. */
@@ -201,6 +204,70 @@ test("another provider is added and one is picked in the footer; its only model 
   await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   assert.equal(await win.getByRole("button", { name: "New chat" }).count(), 1);
+  assert.deepEqual(page.errors, []);
+});
+
+test("a folder chosen in the footer is where the next chats work, until a new folder each chat is asked for again", { skip }, async (t) => {
+  const project = join(await realpath(await mkdtemp(join(tmpdir(), "littlewhale-project-"))), "my-project");
+  await mkdir(project);
+  t.after(() => rm(dirname(project), { recursive: true, force: true }));
+  const { page, win, panel, send, box, note } = await openChat(t);
+  const folder = win.locator('[data-action="folder"]');
+  const fresh = async (text) => {
+    await win.getByRole("button", { name: "New chat" }).click();
+    await win.getByRole("heading", { name: "What do you want to build?" }).waitFor();
+    await box.fill(text);
+    await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+    await send.click();
+  };
+  const latest = async () => (await runs()).find((run) => run.status === "running");
+  await folder.getByText("New folder").waitFor();
+
+  // One click opens the picker, which starts at the user's own folder; walking there is the picker's, so it is told where.
+  await page.route("**/api/folders?path=~", (route) => route.continue({ url: `${server.url}/api/folders?path=${encodeURIComponent(dirname(project))}` }));
+  await folder.click();
+  await panel.getByRole("button", { name: "my-project" }).click();
+  await panel.locator(".folder-picker-path").getByText(project, { exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Use this folder" }).click();
+  await panel.waitFor({ state: "hidden" });
+  await folder.getByText("my-project").waitFor();
+  assert.equal(await folder.getAttribute("title"), project);
+  assert.equal((await keptOptions()).folder, project);
+  await note.getByText("The next chat works in my-project.").waitFor();
+  assert.notEqual(await folderOf(await latest()), project, "the chat in progress stays where it is");
+
+  // What the next chat's agents write lands there, and another chat shares the same environment.
+  await fresh("Create a puzzle in this project.");
+  await answered(win, "Heard: a puzzle game.");
+  const first = await latest();
+  assert.equal(await folderOf(first), project);
+  assert.equal(await readFile(join(project, "blocks.html"), "utf8"), GAME);
+  await fresh("Something else.");
+  await answered(win, "Heard: another task.");
+  assert.equal((await latest()).environmentId, first.environmentId);
+
+  // It is still chosen when the chat is opened again. Once it is gone the footer says so, and nothing is launched.
+  await win.getByRole("button", { name: "New chat" }).click();
+  await page.reload();
+  await page.getByRole("button", { name: /^Mini Coder/ }).click();
+  await folder.getByText("my-project").waitFor();
+  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await rm(project, { recursive: true });
+  const count = (await runs()).length;
+  await box.fill("Is it there?");
+  await send.click();
+  await note.getByText(`${project} cannot be found.`).waitFor();
+  assert.equal(await box.inputValue(), "Is it there?");
+  assert.equal((await runs()).length, count);
+
+  // Back to a new folder each chat, from the note.
+  await note.getByRole("button", { name: "Use a new folder each chat" }).click();
+  await folder.getByText("New folder").waitFor();
+  assert.equal((await keptOptions()).folder, null);
+  await page.waitForFunction(() => !document.querySelector(".mini-coder .run-send").disabled);
+  await send.click();
+  await answered(win, "Heard: another task.");
+  assert.equal(basename(dirname(await folderOf(await latest()))), "environments");
   assert.deepEqual(page.errors, []);
 });
 

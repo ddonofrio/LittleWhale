@@ -507,11 +507,11 @@ test("a workflow's options are kept, read back, forgotten, refused when malforme
   const { workflow } = await workflowOf("Optioned", [bare, own, bare]);
   let listed = await listedWorkflow(workflow.id);
   assert.deepEqual(listed.agentsWithoutModel, ["Bare"], "each agent without a model is named once");
-  assert.deepEqual(listed.options, { model: null });
+  assert.deepEqual(listed.options, { model: null, folder: null });
 
   const kept = await callRaw("PUT", `/api/workflows/${workflow.id}/options`, { model: { ...QWEN, name: undefined } });
   assert.equal(kept.status, 200);
-  assert.deepEqual(kept.body, { model: { ...QWEN, name: "qwen3" } }, "a model entry is checked as an agent's is");
+  assert.deepEqual(kept.body, { model: { ...QWEN, name: "qwen3" }, folder: null }, "a model entry is checked as an agent's is");
   listed = await listedWorkflow(workflow.id);
   assert.deepEqual(listed.options.model.modelId, "qwen3");
   assert.equal((await callRaw("PUT", `/api/workflows/${workflow.id}/options`, { model: { providerId: "nope", modelId: "x" } })).status, 400);
@@ -528,7 +528,7 @@ test("a workflow's options are kept, read back, forgotten, refused when malforme
   assert.equal((await keptOptions())[workflow.id], undefined);
   assert.equal((await keptOptions())[copy.id].model.modelId, "qwen3");
   const forgotten = await callRaw("PUT", `/api/workflows/${copy.id}/options`, { model: null });
-  assert.deepEqual(forgotten.body, { model: null });
+  assert.deepEqual(forgotten.body, { model: null, folder: null });
   assert.equal((await listedWorkflow(copy.id)).options.model, null);
   await call("DELETE", `/api/workflows/${copy.id}`);
 });
@@ -548,6 +548,35 @@ test("a predefined workflow keeps options without changing, and names its agents
   const agents = new Map((await callRaw("GET", "/api/agents")).body.agents.map((agent) => [agent.id, agent]));
   for (const agentId of [...PRODUCT.agentIds, WIZARD.agentId]) assert.deepEqual(agents.get(agentId).models, []);
   await callRaw("PUT", `/api/workflows/${PRODUCT.workflowId}/options`, { model: null });
+});
+
+test("a workflow's working folder is kept beside its model, each changed alone, and refused when it is not a folder there is", async () => {
+  const { workflow } = await workflowOf("Placed", [(await call("POST", "/api/agents", { name: "Placed" })).body]);
+  const put = (body) => callRaw("PUT", `/api/workflows/${workflow.id}/options`, body);
+  const folder = await mkdtemp(join(tmpdir(), "littlewhale-folder-"));
+  try {
+    assert.deepEqual(await put({ folder }), { status: 200, body: { model: null, folder } });
+    assert.deepEqual((await put({ model: QWEN })).body, { model: QWEN, folder });
+    assert.deepEqual((await listedWorkflow(workflow.id)).options, { model: QWEN, folder });
+    assert.deepEqual((await keptOptions())[workflow.id], { model: QWEN, folder });
+
+    await writeFile(join(folder, "file.txt"), "");
+    for (const wrong of ["relative/folder", "", 7, join(folder, "gone"), join(folder, "file.txt")]) {
+      const refused = await put({ folder: wrong });
+      assert.equal(refused.status, 400, JSON.stringify(wrong));
+      assert.match(refused.body.error, /folder/);
+    }
+    // A change with one malformed part keeps neither.
+    assert.equal((await put({ model: null, folder: "relative" })).status, 400);
+    assert.deepEqual((await listedWorkflow(workflow.id)).options, { model: QWEN, folder });
+
+    assert.deepEqual((await put({ model: null })).body, { model: null, folder }, "forgetting the model leaves the folder");
+    assert.deepEqual((await put({ folder: null })).body, { model: null, folder: null });
+    assert.equal((await keptOptions())[workflow.id], undefined);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+    await call("DELETE", `/api/workflows/${workflow.id}`);
+  }
 });
 
 test("a launch of a workflow whose agents need a model is refused without one, and keeps the one it carries", async () => {

@@ -12,7 +12,7 @@ Click **Mini Coder**. Its chat opens at once. Write what you want and press Ente
 - Closing the window stops nothing. Open Mini Coder again and you are back in the same chat.
 - **New chat** starts over. It stops the chat in progress, and asks first when Mini Coder is still working. The files of the earlier chat stay where they are.
 
-Each chat works in a new folder of its own, `~/.littlewhale/environments/<name>`, the only one its agents may write in.
+Each chat works in one folder, the only one its agents may write in: a new one of its own, `~/.littlewhale/environments/<name>`, or [the one you choose](#the-folder).
 
 ## The provider and the model
 
@@ -29,6 +29,14 @@ The send button lights up as soon as both are in place. After that:
 
 A provider that does not answer shows a gray dot, and the line under it says why, with **Edit connection** and **Check again**.
 
+## The folder
+
+Next to the model is the folder the chats work in. **New folder** gives each chat a new one of its own. To work on a project of yours, click it, walk to the project's folder, and click **Use this folder**: the button then shows the folder's name, and its full path when you point at it. Mini Coder can read and change what is in that folder.
+
+- The folder stays chosen for every chat, also after you close LittleWhale, until you choose another or click **A new folder each chat**.
+- A chat in progress goes on in the folder it started in, and the next one uses the new one; the line under the button says so.
+- When the folder is no longer there, that line says it and offers **Choose another folder** and **Use a new folder each chat**. Your message stays in the box and nothing starts until you choose, so that no work lands in a folder you did not expect.
+
 ## In Advanced View
 
-Mini Coder is made of the same things as everything else in LittleWhale. On **Advanced View** you find its provider in **Providers**; its workflow, harness, swarm, and agents in their views; the model as the workflow's **Model**; and each chat as a [run](runs.md), with its agents, its trace, and the files it wrote. What you change in one place shows in the other.
+Mini Coder is made of the same things as everything else in LittleWhale. On **Advanced View** you find its provider in **Providers**; its workflow, harness, swarm, and agents in their views; the model as the workflow's **Model**; and each chat as a [run](runs.md), with its folder as its environment, its agents, its trace, and the files it wrote. What you change in one place shows in the other.
