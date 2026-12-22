@@ -236,7 +236,6 @@ test("a job that begins by looking launches the checker first, and what it saw a
 
   const prompt = systemText(h.requests(LEAD)[0]);
   const steps = [...prompt.matchAll(/^\d\. \*\*(\w+)/gm)].map((match) => match[1]);
-  assert.match(prompt, /start at once\.\n\nWhen [^\n]* your first launch is `mini-checker`, before any question about the code/, "and the lead reads whom to launch first where it is told to start");
   assert.deepEqual(steps, ["Look", "Find", "Build", "Check", "Fix", "Hand"], "looking is a step of its own, and the first");
   const looked = ownRequests(h, CHECKER);
   assert.match(everything(looked[3]), /data:image\/png;base64,/, "the checker saw the page before anybody changed it");
