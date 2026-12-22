@@ -84,7 +84,7 @@ test("a read outside the environment is refused by the environment rule", async 
 
 | Member of the result | Meaning |
 |---|---|
-| `h.node`, `h.engine`, `h.model`, `h.definition`, `h.folder`, `h.home` | The node, the engine, the scripted model, the definition, the environment folder, the engine's home |
+| `h.node`, `h.engine`, `h.model`, `h.definition`, `h.folder`, `h.home` | The node, the engine, the scripted model, the definition, the environment folder, the engine's home. The two folders are real paths, links resolved, as the engine reports them |
 | `h.send(text \| message)` | Sends to the lead and records the answer in `h.answers` |
 | `h.events`, `h.eventsOf(type)`, `h.sessionEvents(session)` | Every event so far; one type's (of the first node); one session's log entries |
 | `h.requests(agentId)`, `h.requested(count, agentId)` | The requests an agent's model received; wait until it has received `count` (a stream starts before its request arrives) |

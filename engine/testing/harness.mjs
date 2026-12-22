@@ -3,7 +3,7 @@
 // in the environment, opens a node, and records what a test asserts on: answers, events, the requests each agent's
 // model received, tool results, the environment's files, and interactions. Everything is closed and removed when
 // the test ends. `liveHarness` does the same against a live model.
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { createEngine } from "../index.mjs";
@@ -115,7 +115,8 @@ export function mountsOf(spec, definition) {
  * @param {{ definition: object, secrets: Record<string, string>, mounts: { features: object[], families: object[] }, model?: object }} setup
  */
 async function openHarness(t, spec, { definition, secrets, mounts, model }) {
-  const root = await mkdtemp(join(tmpdir(), "lw-e2e-"));
+  // The real path, which is what the engine reports: a system's temporary folder may be a link (macOS's `/var`).
+  const root = await realpath(await mkdtemp(join(tmpdir(), "lw-e2e-")));
   const folder = join(root, "env");
   const closers = [];
   t.after(async () => {
