@@ -4,8 +4,63 @@ An experiment: while an agent works, does the model's own uncertainty about each
 
 | Folder | Contents |
 |---|---|
-| `recorder/` | The recording proxy and the replay of a recorded run, described below. Go there to record. |
+| `launcher/` | The one command that starts everything, has Mini Coder do the task, and keeps what it did, described [below](#launching). Go there to run the experiment. |
+| `recorder/` | The recording proxy and the replay of a recorded run, described [below](#recording). The launcher uses both; go there to record something else. |
 | [`analysis/`](analysis/README.md) | What reads the recordings. Go there once a run is recorded. |
+
+On the Apple machine, follow [RUNBOOK.md](RUNBOOK.md): the commands in order, what each prints, and what to do when one fails.
+
+## Launching
+
+```sh
+node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --batch ~/perplexity/batch-1
+node experiments/perplexity-signal/launcher/launch.mjs --dry --runs 1 --batch /tmp/dry-1        # the same without a model
+node experiments/perplexity-signal/launcher/launch.mjs replay --config experiments/perplexity-signal/launcher/mac.json --batch ~/perplexity/batch-1
+```
+
+It needs LittleWhale's Node (24.22.3 or later) and its setup (`npm run setup`). In order, the command:
+
+1. checks that LWIE serves the model with the context asked for, or starts it with the command it is given; one that ran before is left running at the end;
+2. starts the recording proxy, and sends one short request through it, the probe, with its replay: a check that does not hold, a seed that was not taken, or a thought in another place than `--thought` says ends the command before any run;
+3. for each run, starts LittleWhale's web server on a home of its own, sets up the provider and Mini Coder over the HTTP API, gives it the task in a new folder, and waits for its answer or the time cap; then stops the server and closes the recording;
+4. replays the runs, first the last request of each conversation of every run, then the others. `replay` does this step alone, and goes on where it was stopped.
+
+A run that fails is written down and the next one starts. When LWIE cannot be had, the command ends, and the runs left are still to do: the same command does only the runs without a `run.json`. To repeat a run, move its folder out of the batch first. Ctrl+C keeps the run in progress, marked `interrupted`, and stops what was started; a second Ctrl+C ends everything at once.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--batch` | required | The folder of the batch |
+| `--config` | none | A JSON file with any of these options by name; the command line wins. `lwie-repo` is told from the file's own folder. [`launcher/mac.json`](launcher/mac.json) is the one for the Apple machine |
+| `--dry` | off | A model that plays Mini Coder's team with fixed answers takes LWIE's place |
+| `--runs` | 3 | How many runs; run N has seed N |
+| `--task` | Pong in one HTML file | What the user asks |
+| `--minutes` | 120 | The time cap of a run |
+| `--context` | 32768 | The context LWIE has to serve. It is set on LWIE, when it loads the model (`-c 32768`); LittleWhale reads it from the model list, and the command refuses another one |
+| `--max-tokens` | 16384 | The reply limit the proxy adds |
+| `--thought` | `template` | `template`: LWIE leaves the thought in the text, ended by `</think>`, so Mini Coder runs on a copy of its harness whose agents have `reasoning.thoughtOpenedByTemplate` on. `apart`: LWIE gives it in `reasoning_content`, and the predefined harness is used |
+| `--model` | the first listed | The model's ID |
+| `--lwie` | `http://127.0.0.1:8080` | LWIE's address, without `/v1` |
+| `--lwie-start`, `--lwie-stop`, `--lwie-info` | none | Shell lines: what starts LWIE with its model, what stops it, and what tells its settings for the manifest. They run in `--lwie-repo`, whose commit goes to the manifest |
+| `--lwie-wait`, `--lwie-silence` | 20, 90 | Minutes to wait for the model to be listed; seconds without a listed model after which a run is ended |
+| `--without`, `--proxy-port` | none, any free one | The proxy's own |
+| `--ignore-check` | none | A check the probe does not insist on; repeat it for more |
+| `--littlewhale` | this repository | The LittleWhale to run |
+| `--probe-only`, `--no-replay`, `--last-only` | off | End after the probe; leave the replay for later; replay only the last requests |
+
+It ends with status 0 when every run was answered and every replay was sound, 1 when not, and 130 when it was interrupted.
+
+| In the batch | Contents |
+|---|---|
+| `manifest.json` | The commits and versions of both programs, the computer, the model as LWIE lists it, what LWIE says of its settings, every option, the seeds, the task, and each run's `run.json` |
+| `launcher.log`, `lwie.log` | What the command said; what the command that starts LWIE said |
+| `probe/` | The probe, a recording like a run's |
+| `run-N/run.json` | `outcome` (`answered`, `failed` when the answer is an error, `time-cap`, `blocked` when it waits for a person, `paused`, `ended`, `lwie-gone`, `littlewhale-gone`, `interrupted`, or `error`), `detail` (the answer or the reason), `stopped_by_launcher`, times, counts, the failed checks, and the files made |
+| `run-N/requests.jsonl` | The recorder's index, with `agent` added to each line: `lead`, `builder`, `checker`, `scout`, `planner`, or `other` |
+| `run-N/environment/` | The folder the agents worked in |
+| `run-N/littlewhale/` | LittleWhale's whole home of that run: its logs and traces in `logs/`, its sessions in `dsh/sessions/` |
+| `run-N/littlewhale-server.log` | What LittleWhale's server said |
+
+The rest of a run's folder is the recorder's. Paths inside LittleWhale's data name the place where the run took place, `home/`, which is moved into the run's folder when it ends.
 
 ## Recording
 
@@ -59,7 +114,7 @@ Each check in `meta.json` is `{ok, …}` with what it compared. `ok` is null, wi
 |---|---|
 | `token_count` | There are as many token records as `usage.completion_tokens`. |
 | `token_ids` | The records' IDs are those of `lwie_details`. |
-| `text_bytes` | The bytes of the `thinking` and `text` tokens are the text received. LWIE removes the marks of a thought and the line breaks after it, so the text is also compared without them, and `compared` says which form was equal. |
+| `text_bytes` | The bytes of the `thinking` and `text` tokens are the text received. LWIE removes the marks of a thought and the line breaks after it, so the text is also compared without them. A call the reply broke off in may come back as text at its end, though its tokens are a call's, so that is allowed for too. `compared` says which form was equal. |
 | `read_positions` | After a replay: the read tokens run from position 1 to the prompt's last, `usage.prompt_tokens` − 1. |
 | `replay_prompt_tokens` | After a replay: the prompt was as long as when it was recorded. |
 

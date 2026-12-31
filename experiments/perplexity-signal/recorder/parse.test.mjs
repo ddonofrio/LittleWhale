@@ -71,6 +71,14 @@ test("a thought left in the content, with its end mark, equals the bytes as they
   assert.equal(checksOf(sse(payloads)).text_bytes.ok, true);
 });
 
+test("an unfinished call that LWIE hands back as text is found among the tokens of the call", () => {
+  const tokens = [token(1, "Now: "), token(2, "<tool_call>\n<func", "tool_call"), token(3, "tion=write>", "tool_call")];
+  const reply = (rest) => sse([...streamPayloads(ASKED, { tokens }).slice(0, -1), { choices: [{ index: 0, delta: { content: rest } }] }, "[DONE]"]);
+  const { ok, compared } = checksOf(reply("<tool_call>\n<function=write>")).text_bytes;
+  assert.deepEqual([ok, compared], [true, "with the text of an unfinished call"]);
+  assert.equal(checksOf(reply("<tool_call>\n<function=read>")).text_bytes.ok, false);
+});
+
 test("a missing record, a wrong ID and a wrong text each fail their check and say where", () => {
   const change = (edit) => {
     const payloads = structuredClone(streamPayloads(ASKED));

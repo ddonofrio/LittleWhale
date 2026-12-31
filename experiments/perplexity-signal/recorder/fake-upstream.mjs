@@ -22,7 +22,7 @@ export const TOKENS = [
 ];
 export const PROMPT_TOKENS = 5;
 const CALL = { id: "call_1", type: "function", function: { name: "write", arguments: '{"text":"lwie_ é"}' } };
-const SAMPLING = { temperature: 0.6, top_k: 20, top_p: 0.95, min_p: 0, seed: 300001, rule: false };
+const sampling = ({ seed = 0 }) => ({ temperature: 0.6, top_k: 20, top_p: 0.95, min_p: 0, seed, rule: false });
 const lossy = (bytes) => Buffer.from(bytes).toString("utf8");
 
 /** The record of token `i`, as an item of `choices[0].logprobs.content`. */
@@ -48,15 +48,18 @@ const wants = (body) => ({
   logprobs: body.logprobs === true, top: body.top_logprobs ?? 0, prompt: body.lwie_prompt_logprobs === true, details: body.lwie_details === true,
 });
 
-/** The visible text of each token: thinking up to its end mark, then the answer without its first line breaks. */
-function deltas(tokens) {
+/**
+ * The visible text of each token: thinking up to its end mark, then the answer without its first line breaks. With
+ * `marked` false, a thought stays in the content with its end mark, as LWIE leaves it for a Qwen3.5 model.
+ */
+function deltas(tokens, marked) {
   const decoder = new TextDecoder();
-  let thinking = tokens[0]?.phase === "thinking";
+  let thinking = marked && tokens[0]?.phase === "thinking";
   let fresh = false;
   return tokens.map(({ bytes, phase }) => {
     if (phase === "tool_call" || phase === "end") return {};
     const text = decoder.decode(Uint8Array.from(bytes), { stream: true });
-    if (text === "</think>") {
+    if (thinking && text === "</think>") {
       [thinking, fresh] = [false, true];
       return {};
     }
@@ -68,20 +71,20 @@ function deltas(tokens) {
 }
 
 /** The payloads of a streamed reply, `[DONE]` included. */
-export function streamPayloads(body, { tokens = TOKENS, promptTokens = PROMPT_TOKENS } = {}) {
+export function streamPayloads(body, { tokens = TOKENS, promptTokens = PROMPT_TOKENS, call = CALL, marked = true } = {}) {
   const asked = wants(body);
   const chunk = (delta, finish_reason = null) => ({
     id: "chatcmpl-1", object: "chat.completion.chunk", created: 1, model: "m", choices: [{ index: 0, delta, logprobs: null, finish_reason }],
   });
   const calls = tokens.some(({ phase }) => phase === "tool_call");
   const payloads = [chunk({ role: "assistant", content: "" }), chunk({})];
-  deltas(tokens).forEach((delta, i) => payloads.push(asked.details ? { ...chunk(delta), lwie_token_id: tokens[i].id } : chunk(delta)));
-  if (calls) payloads.push(chunk({ tool_calls: [{ index: 0, ...CALL }] }));
+  deltas(tokens, marked).forEach((delta, i) => payloads.push(asked.details ? { ...chunk(delta), lwie_token_id: tokens[i].id } : chunk(delta)));
+  if (calls) payloads.push(chunk({ tool_calls: [{ index: 0, ...call }] }));
   if (asked.logprobs || asked.prompt) {
     const records = chunk({});
     if (asked.logprobs) records.choices[0].logprobs = { content: tokens.map((entry, i) => item(entry, i, asked.top)) };
     if (asked.prompt) records.lwie_prompt_logprobs = promptColumns(promptTokens);
-    payloads.push({ ...records, lwie_sampling: SAMPLING });
+    payloads.push({ ...records, lwie_sampling: sampling(body) });
   }
   const finish = chunk({}, calls ? "tool_calls" : "stop");
   payloads.push(asked.details ? { ...finish, lwie_timing: { queue_ms: 1 } } : finish);
@@ -98,7 +101,7 @@ export const streamBytes = (body, options) => Buffer.concat([Buffer.from(": aliv
 /** A reply that is not streamed. */
 export function wholeReply(body, { tokens = TOKENS, promptTokens = PROMPT_TOKENS } = {}) {
   const asked = wants(body);
-  const pieces = deltas(tokens);
+  const pieces = deltas(tokens, true);
   const join = (key) => pieces.map((piece) => piece[key] ?? "").join("");
   const calls = tokens.some(({ phase }) => phase === "tool_call");
   const message = { role: "assistant", content: join("content"), reasoning_content: join("reasoning_content"), ...(calls ? { tool_calls: [CALL] } : {}) };
@@ -108,7 +111,7 @@ export function wholeReply(body, { tokens = TOKENS, promptTokens = PROMPT_TOKENS
     choices: [{ index: 0, finish_reason: calls ? "tool_calls" : "stop", logprobs, message }], usage: usage(tokens, promptTokens),
     ...(asked.details ? { lwie_token_ids: tokens.map(({ id }) => id), lwie_timing: { queue_ms: 1 } } : {}),
     ...(asked.prompt ? { lwie_prompt_logprobs: promptColumns(promptTokens) } : {}),
-    ...(asked.logprobs || asked.prompt ? { lwie_sampling: SAMPLING } : {}),
+    ...(asked.logprobs || asked.prompt ? { lwie_sampling: sampling(body) } : {}),
   };
 }
 
@@ -133,7 +136,7 @@ export async function sendInPieces(response, pieces) {
  * Starts the server. `state.reply(request, response)` answers a chat request and can be replaced by a test; every
  * request is kept in `state.requests` as `{method, url, headers, raw, json}`.
  */
-export async function startFakeUpstream(reply = answer) {
+export async function startFakeUpstream(reply = answer, port = 0) {
   const state = { reply, requests: [], models: { object: "list", data: [{ id: "m", context_length: 32768 }] } };
   const server = createServer(async (request, response) => {
     const chunks = [];
@@ -153,7 +156,7 @@ export async function startFakeUpstream(reply = answer) {
     }
     await state.reply(received, response);
   });
-  server.listen(0, "127.0.0.1");
+  server.listen(port, "127.0.0.1");
   await once(server, "listening");
   state.url = `http://127.0.0.1:${server.address().port}`;
   state.close = async () => {

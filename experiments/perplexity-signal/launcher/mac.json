@@ -1,0 +1,8 @@
+{
+  "lwie": "http://127.0.0.1:8080",
+  "model": "omnicoder-9b",
+  "lwie-repo": "../../../../lwie",
+  "lwie-start": "./lwie -m omnicoder -c 32768",
+  "lwie-stop": "./lwie stop",
+  "lwie-info": "./lwie status; ./lwie export"
+}

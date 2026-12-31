@@ -1,0 +1,153 @@
+# Runbook for the Apple machine
+
+The commands of the experiment in order, for one sitting at the Mac that has LWIE and the model. What the options mean and what a batch holds is in [README.md](README.md#launching).
+
+Statements marked **(unverified)** could not be tried where this was written: a Linux container without the model, where the launcher ran with LittleWhale's scripted model and with LWIE's daemon on its test module. The durations come from LWIE's plan for token scores, itself an estimate: 25 to 27 tokens written per second, and 35 to 40 ms per token read in a replay.
+
+Two terminals help: one for the commands, one to look at files. Every command starts in LittleWhale's folder, with LWIE's checkout beside it as `../lwie`; if it is elsewhere, add `--lwie-repo <path>`.
+
+## 1. Prerequisites
+
+About 15 minutes, most of it building **(unverified)**.
+
+```sh
+node --version                                      # v24.22.3 or later, or v26.13.1 or later
+ls "/Applications/Google Chrome.app" > /dev/null && echo Chrome is there
+df -h ~                                             # 20 GB free is ample
+git switch claude/project-thread-u0hk8d && git pull && git status --short     # prints no changed file
+npm run setup                                       # ends with "8 passed, 0 failed, 0 skipped" and npm notices
+(cd ../lwie && git log -1 --format=%h%x20%s && git status --short && ./scripts/build)
+curl -s http://127.0.0.1:8080/v1/models || echo LWIE is not running
+```
+
+- **LWIE's own checks come first.** Its token scores have a runbook of their own, `.agents/investigations/signal-01/device-runbook.md` in LWIE's repository; begin here once that one has passed through the request over HTTP.
+- **LWIE's version** has to be one whose Qwen3.5 module returns token scores. The daemon alone is not enough: with another module every request is refused with a message that names `token-scores`. The probe of step 3 finds this.
+- **Nothing else works on the Mac:** no build, no measurement, no other inference. `pgrep -fl 'lwied|splash|llama|steady|cargo'` prints nothing. One job at a time is the rule of this Mac, and the runs load the GPU for hours.
+- **LWIE must not be running**, so that the launcher starts it with the right context. If it answers, `(cd ../lwie && ./lwie stop)`.
+- **A build of LWIE has to be made again after its source changed.** `./lwie` builds only what is missing.
+- **Chrome** is what Mini Checker opens the game in. Without it the run goes on, but the game is not tried.
+- Quit other programs that use much memory. Keep the Mac on power: the commands below start with `caffeinate -i`, which keeps it awake **(unverified)**; leave the lid of a laptop open.
+
+## 2. A dry run, without the model
+
+Under a minute.
+
+```sh
+node experiments/perplexity-signal/launcher/launch.mjs --dry --runs 1 --batch ~/perplexity/dry-1
+```
+
+Goes well when it prints, among other lines, and ends with `done: …/dry-1`:
+
+```
+probe ok: … thought in the text, ended by </think>; …
+run 1: answered after 0.1 min: 11 requests, … 0 failed checks, files: pong.html; Pong is in pong.html. …
+```
+
+**Check** in the long line of `run 1` what the tools of this Mac said, which the container could not show:
+
+- `bash said:` is followed by the size of `pong.html`, 134 **(unverified)**. `no sandbox backend is usable` means that no agent can run a command: see [When a step fails](#when-a-step-fails).
+- `the browser said:` is followed by `Opened pong.html from the workspace`. An error there means that Chrome was not found.
+- `The picture: Error: browser_screenshot needs a model that takes images` is right: OmniCoder is served as a model that reads text only.
+
+## 3. A rehearsal with the model
+
+One short request through the proxy, and its replay. One to three minutes, most of it loading the model **(unverified)**.
+
+```sh
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --probe-only --batch ~/perplexity/rehearsal-1
+```
+
+Goes well when it prints:
+
+```
+starting LWIE: ./lwie -m omnicoder -c 32768
+LWIE serves omnicoder-9b with a context of 32768 tokens at http://127.0.0.1:8080
+recording proxy at http://127.0.0.1:…
+probe ok: … tokens written in … s, … read again in … s; thought in the text, ended by </think>; sampling {…}
+stopping LWIE: ./lwie stop
+```
+
+**Check** before going on:
+
+- `sampling` has `"temperature":0.6`, `"top_k":20`, `"top_p":0.95`, `"enable_thinking":true`, and `"rule":false`.
+- `thought` is `in the text`. `not seen` means that the thought was longer than the probe's 1,024 tokens: give the command again with `--batch ~/perplexity/rehearsal-2`, or read `probe/requests/0001/response.sse`.
+- The two rates: tokens written per second, and seconds per token read again. They say how long steps 5 and 6 take. Loading and reading the prompt are in the first one.
+- The values look like values: `head -5 ~/perplexity/rehearsal-1/probe/requests/0001/generated.jsonl | cut -c1-300` shows log-probabilities of 0 or less and ranks from 1.
+
+## 4. A short run with the model
+
+Optional, and worth its time the first time: it is the only step before the real runs in which OmniCoder reads Mini Coder's prompts. Five to fifteen minutes **(unverified)**.
+
+```sh
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --runs 1 --minutes 15 --no-replay --batch ~/perplexity/short-1 --task "Write hello.html, a page that says Hello."
+```
+
+Goes well when it ends with `run 1: answered after …`, `0 failed checks`, and `files: hello.html`. **Check** `refused_requests` in `~/perplexity/short-1/run-1/run.json`: it is empty. A refused request says why in its `response.json`.
+
+## 5. The three runs
+
+One command. It records the three runs and then replays the last request of each conversation, which holds nearly everything the agents read; the replay is step 6 and can be cut off.
+
+```sh
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --last-only --batch ~/perplexity/batch-1
+```
+
+It takes up to two hours a run, the cap, so up to six hours before the replay; how much less is not known **(unverified)**. It prints a line each minute:
+
+```
+run 1: starting LittleWhale
+run 1: Mini Coder is at work; watch it at http://127.0.0.1:…, without touching it
+run 1: 12.0 min, 14 requests, 0 with a failed check
+run 1: answered after 41.3 min: 38 requests, … tokens written, 0 failed checks, files: pong.html
+```
+
+**While it runs:** the number of requests grows. A single reply can take over ten minutes: 16,384 tokens at 25 a second are eleven. After 90 seconds without an answer from LWIE's model list the run is ended by itself.
+
+A run that ends with `time-cap` or `failed` is a recording too, and is kept: what matters is that `requests` is not 0 and that few checks failed. To repeat a run, move its folder away, `mv ~/perplexity/batch-1/run-2 ~/perplexity/batch-1-run-2-old`, and give the same command: it does only what is missing. A run cut off by Ctrl+C counts as done until it is moved.
+
+Disk: about 3.4 KB for each token written, so 100,000 tokens are 340 MB.
+
+## 6. The replay
+
+Step 5 goes on with it by itself. To do it later or go on with it, alone:
+
+```sh
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs replay --config experiments/perplexity-signal/launcher/mac.json --last-only --batch ~/perplexity/batch-1
+```
+
+It prints `replay of run-1: request 7: ok` for each request, and at the end `done: …`. It first sends the last request of each conversation of the three runs, then all the others. Its time is the sum of the `prompt_tokens` in the three `run.json` files × 0.04 s for everything: 40 requests of 8,000 tokens are 3.5 hours a run **(unverified)**. The last requests alone take a small part of that.
+
+`--last-only` is the choice for the first sitting, because machine time is scarce. It is enough for the values of what was read wherever a later request holds the earlier one's prompt; LittleWhale's reminders in the middle of a conversation and dropped thoughts break that in some places. Without `--last-only` the same command sends all the others too, which takes hours: do that only when the analysis shows that it lacks them. After Ctrl+C, LWIE may go on reading the prompt it had begun, since it looks for a client that left only at the first token of the reply: `lwie stop` gives up after three minutes, and with a long prompt LWIE ends some minutes later **(unverified)**. See that it did with the last command of step 1. What was answered is never sent again, so the rest can follow on another day, with the same model and the same build of LWIE.
+
+## 7. Before leaving the machine
+
+```sh
+cd ~/perplexity/batch-1
+grep -h '"outcome"\|"requests"\|"completion_tokens"' run-*/run.json
+ls run-*/environment
+find . -name prompt.jsonl | wc -l            # with --last-only: one for each conversation, plus one for the probe
+curl -s http://127.0.0.1:8080/v1/models || echo LWIE is stopped
+cd .. && tar czf batch-1.tgz batch-1         # the copy to take along
+```
+
+Open each `run-N/environment/pong.html` in a browser once. The analysis needs no model and can be done elsewhere: [analysis/README.md](analysis/README.md).
+
+## When a step fails
+
+The reason is the line that starts with `stopped:`, also in `launcher.log` of the batch.
+
+| What it says | What to do |
+|---|---|
+| `LittleWhale needs Node …`, `LittleWhale is not set up` | Step 1 |
+| `The command that starts LWIE failed`, `LWIE listed no model within 20 minutes` | Read `lwie.log` in the batch and `~/.lwie/daemon.log`. Try `./lwie -m omnicoder -c 32768` in LWIE's folder by hand. Once it says `Ready`, leave it running and give the launcher's command again: it uses an LWIE that runs, and leaves it running. When several files match `omnicoder`, give the whole path: `--lwie-start "./lwie -m /path/to/model.gguf -c 32768"` |
+| `is loaded with a context of …`, `has no model loaded` | `./lwie stop` in LWIE's folder, and the command again |
+| `The probe was refused: …` with `token-scores` or `logprobs` | The build of LWIE has no token scores: another commit, or `./scripts/build` again |
+| `thought: … Use --thought apart` | This LWIE gives the thought apart. Add `--thought apart` to every command from here on |
+| `The probe found …` `text_bytes` | Look at `first_difference`, `tokens`, and `streamed` in the message. When only line breaks or marks around a thought or a call differ, no value is wrong: go on with `--ignore-check text_bytes`, and note it |
+| `The probe found …` `token_count`, `token_ids`, `read_positions`, or `replay_prompt_tokens` | Stop. The values would not belong to the tokens. Keep the folder `probe/` and report it |
+| `run N: error …`, with 0 requests | `run-N/littlewhale-server.log` and `detail` in `run.json` |
+| `failed`, with refused requests | The `response.json` of the first number in `refused_requests` says what LWIE does not take |
+| `lwie-gone` | `~/.lwie/daemon.log`. The launcher starts LWIE again before the next run, when it had started it |
+| `bash said: … no sandbox backend is usable` | macOS did not let `sandbox-exec` run. The runs work without it, but the agents cannot run commands: decide before step 5, since it changes what is recorded |
+| The terminal was closed or the Mac restarted | A run without `run.json` was cut off: move its folder away, and give the command again. If `curl http://127.0.0.1:8080/v1/models` still answers, `./lwie stop` first |
+| A replay line with a problem | The replay goes on. Give the `replay` command again: a request that was refused is sent again. One whose check failed is not: delete its `replay/` folder first |

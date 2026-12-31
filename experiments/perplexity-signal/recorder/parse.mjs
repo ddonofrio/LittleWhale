@@ -98,17 +98,20 @@ function idCheck({ records, ids }) {
 
 /**
  * The daemon hands on a marked thought without its marks and without the line breaks before the answer, so the text is
- * also compared without them. `compared` says which of the two forms was equal.
+ * also compared without them. A call the reply broke off in comes back as text at its end, while its tokens keep the
+ * phase of a call. `compared` says which form was equal.
  */
 function textCheck(reply) {
   if (!reply.records) return unknown("the reply carries no records");
-  const bytes = reply.records.filter((item) => item.lwie_phase === "thinking" || item.lwie_phase === "text").flatMap((item) => item.bytes);
-  const text = Buffer.from(bytes).toString("utf8");
+  const textOf = (...phases) => Buffer.from(reply.records.filter((item) => phases.includes(item.lwie_phase)).flatMap((item) => item.bytes)).toString("utf8");
+  const text = textOf("thinking", "text");
   if (text === reply.text) return { ok: true, compared: "as it is" };
   const thought = text.replace(/^<think>/, "");
   const end = thought.indexOf(END_OF_THOUGHT);
   const [reasoning, answer] = end < 0 ? [thought, ""] : [thought.slice(0, end), thought.slice(end + END_OF_THOUGHT.length).replace(/^\n+/, "")];
   if (reasoning === reply.reasoning && answer === reply.content) return { ok: true, compared: "without the marks of the thought" };
+  const visible = [text, reasoning + answer].find((form) => reply.text.length > form.length && reply.text.startsWith(form));
+  if (visible !== undefined && textOf("tool_call").endsWith(reply.text.slice(visible.length))) return { ok: true, compared: "with the text of an unfinished call" };
   let at = 0;
   while (at < text.length && text[at] === reply.text[at]) at += 1;
   return { ok: false, first_difference: at, tokens: text.slice(at, at + 40), streamed: reply.text.slice(at, at + 40) };

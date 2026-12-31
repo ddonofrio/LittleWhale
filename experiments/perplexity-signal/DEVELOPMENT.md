@@ -1,13 +1,14 @@
 # Developing the perplexity-signal experiment
 
-How the recorder and the analysis are built and tested. What the recorder does and writes is in [README.md](README.md), and what the analysis does in [its own](analysis/README.md); how a change and its pull request are made is in the root [DEVELOPMENT.md](../../DEVELOPMENT.md).
+How the launcher, the recorder, and the analysis are built and tested. What the launcher and the recorder do and write is in [README.md](README.md), and what the analysis does in [its own](analysis/README.md); how a change and its pull request are made is in the root [DEVELOPMENT.md](../../DEVELOPMENT.md).
 
 ## Rules
 
 - Node's built-in modules only, on Node 22 and 24: the recorder runs without LittleWhale's setup.
 - Write the bytes to disk before reading them. Everything derived is read back from the recorded bytes, so a mistake in the parser is mended without a new run.
 - Hide no failure: a check that does not hold, a parser that throws, and a reply that breaks off are all in `meta.json`.
-- LittleWhale does not know the recorder, and the recorder imports nothing of LittleWhale.
+- LittleWhale does not know the recorder, and neither the recorder nor the launcher imports anything of LittleWhale: the launcher drives it over its HTTP API. Only `chains.e2e.mjs` imports its scripted model server.
+- The launcher loses no run: each is on disk before the next one starts, and nothing it started is left running, however it ends.
 - The analysis carries out a procedure that was fixed before any run existed: the five looks, their signals and controls, and the thresholds of the verdict are not parameters. A detail the procedure left open is a named parameter with a default, written into every output, and changed only before the values are opened.
 - A statistic is tested against values worked out by hand, and the looks on synthetic recordings with an effect, with none, and with too few events.
 
@@ -25,10 +26,27 @@ How the recorder and the analysis are built and tested. What the recorder does a
 | `upstream.mjs` | Sending one request to LWIE. |
 | `fake-upstream.mjs` | The server the tests start in LWIE's place, with the reply shapes of its API. |
 
+## The launcher's files
+
+| File | Job |
+|---|---|
+| `launch.mjs` | The options, the command, and its signals. |
+| `batch.mjs` | The batch: manifest, probe, runs one after another, replay. |
+| `littlewhale.mjs` | LittleWhale's web server and the calls of its API. |
+| `agents.mjs` | Which agent made each request, told by its system prompt. |
+| `lwie.mjs` | What LWIE lists, and the commands that start and stop it. |
+| `processes.mjs` | Starting and stopping programs with all they started. |
+| `versions.mjs` | The programs and the computer, for the manifest. |
+| `dry-model.mjs` | The model of a dry run. |
+| `stand-in.mjs` | The server the tests start in LittleWhale's place. |
+
 ## Tests
 
 ```sh
-node --test "experiments/perplexity-signal/recorder/*.test.mjs" "experiments/perplexity-signal/analysis/*.test.mjs"
+node --test "experiments/perplexity-signal/{launcher,recorder,analysis}/*.test.mjs"
+LWIE_CHECKOUT=../lwie node --test experiments/perplexity-signal/launcher/chains.e2e.mjs
 ```
 
-They need no model, no network, and no setup. `npm test` does not run them. A change to a field LWIE returns changes `fake-upstream.mjs` first.
+The first need no model, no network, and no setup. `npm test` runs neither. A change to a field LWIE returns changes `fake-upstream.mjs` first.
+
+The second are the chains: the launcher with the real LittleWhale and its scripted model server, and with the real LittleWhale and LWIE's own daemon on its test module. They need LittleWhale's Node and setup, and for LWIE a checkout with token scores built by `cargo build --workspace`; without `LWIE_CHECKOUT` those two are skipped. Chain A holds the exact fields LittleWhale sends, so it fails when an update of LittleWhale changes them.

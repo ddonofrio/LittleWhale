@@ -29,7 +29,7 @@ function answered(replay) {
 }
 
 /** Replays one request. Returns what is wrong with the result, or null. */
-async function replayOne(folder, upstream) {
+async function replayOne(folder, upstream, signal) {
   const original = readJson(join(folder, "meta.json"));
   const recorded = parsed(readFileSync(join(folder, "request.json"), "utf8"));
   if (!recorded || typeof recorded !== "object") return "the recorded request is not JSON";
@@ -42,7 +42,9 @@ async function replayOne(folder, upstream) {
   const meta = { started_at: new Date().toISOString(), ended_at: null, status: null, error: null, usage: null };
   const file = new ReplyFile(replay);
   try {
-    const reply = await send(upstream + original.path, { method: "POST", headers: { "content-type": "application/json" }, body }).response;
+    const sent = send(upstream + original.path, { method: "POST", headers: { "content-type": "application/json" }, body });
+    signal?.addEventListener("abort", () => sent.request.destroy(new Error("The replay was stopped")), { once: true });
+    const reply = await sent.response;
     meta.status = reply.statusCode;
     file.open(reply.headers);
     for await (const chunk of reply) file.write(chunk);
@@ -64,20 +66,21 @@ async function replayOne(folder, upstream) {
 
 /**
  * Replays a run folder. A request whose replay was answered is skipped, so a replay that was cut short goes on where it
- * stopped; delete its `replay/` folder to send it again.
- * @param {{folder: string, upstream: string, lastOnly?: boolean, log?: (line: string) => void}} options
+ * stopped; delete its `replay/` folder to send it again. `signal` stops it, the request in progress included.
+ * @param {{folder: string, upstream: string, lastOnly?: boolean, signal?: AbortSignal, log?: (line: string) => void}} options
  * @returns {Promise<{sent: number, skipped: number, failed: {n: number, why: string}[]}>}
  */
-export async function replayRun({ folder, upstream, lastOnly = false, log = () => {} }) {
+export async function replayRun({ folder, upstream, lastOnly = false, signal, log = () => {} }) {
   const base = baseOf(upstream);
   const result = { sent: 0, skipped: 0, failed: [] };
   for (const n of numbers(folder, lastOnly)) {
+    if (signal?.aborted) break;
     const own = requestFolder(folder, n);
     if (answered(join(own, "replay"))) {
       result.skipped += 1;
       continue;
     }
-    const why = await replayOne(own, base);
+    const why = await replayOne(own, base, signal);
     result.sent += 1;
     if (why) result.failed.push({ n, why });
     log(`request ${n}: ${why ?? "ok"}`);
