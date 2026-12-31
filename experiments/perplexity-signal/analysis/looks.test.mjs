@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { freeze, readFrozen } from "./events.mjs";
-import { LOOKS, NOISE, TOO_FEW, VISIBLE, controlPool, prepare, runLooks, verdictOf, verdictOfLook } from "./looks.mjs";
+import { LOOKS, NOISE, TOO_FEW, VISIBLE, controlPool, groupsOf, prepare, runLooks, verdictOf, verdictOfLook } from "./looks.mjs";
 import { openBatch, openRun, readJson, writeJson, writeLines } from "./records.mjs";
 import { random, quantile } from "./stats.mjs";
 import { writeBatch } from "./testing/synthetic.mjs";
@@ -25,7 +25,17 @@ const open = (variant) => {
   return [runs, readFrozen(runs, join(batch, "markings"))];
 };
 
-const strong = { auc: 0.65, interval: [0.51, 0.8], p: 0.009, by_run: { a: 0.6, b: 0.7, c: 0.4 } };
+const strong = { auc: 0.65, interval: [0.51, 0.8], p: 0.009, by_group: { a: 0.6, b: 0.7, c: 0.4 } };
+
+test("up to three runs are judged one by one, and more of them as three groups in the order of their numbers", () => {
+  const names = (count) => Array.from({ length: count }, (_, index) => `run-${index + 1}`);
+  assert.deepEqual(groupsOf(names(3)), { "run-1": ["run-1"], "run-2": ["run-2"], "run-3": ["run-3"] });
+  assert.deepEqual(groupsOf(names(2)), { "run-1": ["run-1"], "run-2": ["run-2"] });
+  const thirty = groupsOf(names(30).reverse());
+  assert.deepEqual(Object.keys(thirty), ["run-1 to run-10", "run-11 to run-20", "run-21 to run-30"]);
+  assert.deepEqual(thirty["run-11 to run-20"], names(20).slice(10));
+  assert.deepEqual(Object.values(groupsOf(names(5))).map((group) => group.length), [2, 2, 1]);
+});
 
 test("a look is visible only when it meets every condition of the rule", () => {
   const word = (more, events = 30) => verdictOfLook(events, { signal: { ...strong, ...more } });
@@ -33,7 +43,7 @@ test("a look is visible only when it meets every condition of the rule", () => {
   assert.equal(word({ auc: 0.649 }), NOISE);
   assert.equal(word({ interval: [0.5, 0.8] }), NOISE);
   assert.equal(word({ p: 0.01 }), NOISE);
-  assert.equal(word({ by_run: { a: 0.7, b: 0.5, c: null } }), NOISE);
+  assert.equal(word({ by_group: { a: 0.7, b: 0.5, c: null } }), NOISE);
   assert.equal(word({}, 29), TOO_FEW);
   assert.equal(verdictOfLook(30, { weak: { ...strong, auc: 0.5 }, strong }), VISIBLE);
   assert.equal(verdictOfLook(30, { one: { ...strong, auc: 0.5 }, other: { ...strong, p: 0.5 } }), NOISE);

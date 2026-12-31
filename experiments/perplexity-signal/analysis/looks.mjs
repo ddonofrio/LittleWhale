@@ -21,17 +21,33 @@ export const LOOKS = {
   permutations: 2000,
 };
 /** Fixed by step 4 of the procedure, so not parameters. */
-export const VERDICT = { auc: 0.65, interval: 0.95, p: 0.01, runs: 2, events: 30 };
+export const VERDICT = { auc: 0.65, interval: 0.95, p: 0.01, groups: 2, events: 30 };
 
 export const VISIBLE = "visible";
 export const NOISE = "noise";
 export const TOO_FEW = "not enough events";
 
-/** A look's word. `p`, `auc`, the interval and the runs are of one signal; one signal that meets everything is enough. */
+/**
+ * The groups of runs that have to agree on the direction: each run alone up to three runs, as the rule was written, and
+ * with more runs three groups of consecutive runs, as even in size as they can be. The key is the group's name.
+ */
+export function groupsOf(runs) {
+  const sorted = [...runs].sort((a, b) => a.slice(4) - b.slice(4));
+  if (sorted.length <= 3) return Object.fromEntries(sorted.map((run) => [run, [run]]));
+  const groups = {};
+  for (let part = 0, from = 0; part < 3; part++) {
+    const size = Math.floor(sorted.length / 3) + (part < sorted.length % 3 ? 1 : 0);
+    groups[`${sorted[from]} to ${sorted[from + size - 1]}`] = sorted.slice(from, from + size);
+    from += size;
+  }
+  return groups;
+}
+
+/** A look's word. `p`, `auc`, the interval and the groups are of one signal; one signal that meets everything is enough. */
 export function verdictOfLook(events, signals) {
   if (events < VERDICT.events) return TOO_FEW;
-  const meets = ({ auc, interval, p, by_run: byRun }) =>
-    auc >= VERDICT.auc && (interval[0] > 0.5 || interval[1] < 0.5) && p < VERDICT.p && Object.values(byRun).filter((value) => value !== null && value > 0.5).length >= VERDICT.runs;
+  const meets = ({ auc, interval, p, by_group: byGroup }) =>
+    auc >= VERDICT.auc && (interval[0] > 0.5 || interval[1] < 0.5) && p < VERDICT.p && Object.values(byGroup).filter((value) => value !== null && value > 0.5).length >= VERDICT.groups;
   return Object.values(signals).some(meets) ? VISIBLE : NOISE;
 }
 
@@ -396,6 +412,7 @@ function judge(name, context, parameters) {
       opposite_direction: auc <= 1 - VERDICT.auc,
       interval: percentileInterval(areas(signal), VERDICT.interval),
       p: permutationP(auc, best),
+      by_group: Object.fromEntries(Object.entries(groupsOf(runs)).map(([group, members]) => [group, matchedAuc(only(items.filter((item) => members.includes(item.run)), signal))])),
       by_run: Object.fromEntries(runs.map((run) => [run, matchedAuc(only(items.filter((item) => item.run === run), signal))])),
     }];
   }));

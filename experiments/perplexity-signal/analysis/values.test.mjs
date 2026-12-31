@@ -86,6 +86,34 @@ test("positions that are one off are found by the token IDs", () => {
   assert.ok(result.consistency.ids_differ_share > 0.5);
 });
 
+test("text that is split otherwise when it is read again is matched by its bytes", () => {
+  const run = fresh("split");
+  const requests = openRun(run).requests;
+  const first = requests.find((request) => readLines(join(request.folder, "generated.jsonl")).length > 8);
+  const written = readLines(join(first.folder, "generated.jsonl")).find((token) => token.i > 4 && token.bytes.length > 1);
+  // Every later prompt that holds the token reads it as two, and all that follows comes one position later: the rest
+  // of that prompt, and the reply to it.
+  for (const request of requests) {
+    const file = join(request.folder, "prompt.jsonl");
+    const read = readLines(file);
+    const at = read.findIndex((token) => token.position === written.position && token.id === written.id);
+    if (at < 0) continue;
+    const { bytes, ...rest } = read[at];
+    const halves = [bytes.slice(0, 1), bytes.slice(1)].map((part, half) => ({ ...rest, id: 900_000 + half, bytes: part, position: rest.position + half }));
+    const later = (token) => ({ ...token, position: token.position + 1 });
+    writeLines(file, [...read.slice(0, at), ...halves, ...read.slice(at + 1).map(later)]);
+    writeLines(join(request.folder, "generated.jsonl"), readLines(join(request.folder, "generated.jsonl")).map(later));
+  }
+  const result = soundnessOf(openRun(run));
+  const reply = result.consistency.replies.find(({ request }) => request === first.n);
+  assert.equal(reply.ids_differ, 1, JSON.stringify(reply));
+  assert.equal(reply.first_different, written.i);
+  assert.ok(result.consistency.ids_differ_share < 0.05);
+  assert.equal(result.consistency.passed, true, JSON.stringify(result.consistency, null, 1));
+  // The replies after it begin where their own prompts end, so they are matched as before.
+  assert.ok(result.consistency.replies.every(({ request, ids_differ: differ }) => differ === (request === first.n ? 1 : 0)));
+});
+
 test("a constant gap between generated and read values is found", () => {
   const result = change(fresh("gap"), "prompt.jsonl", (tokens) => tokens.map((read) => ({ ...read, logprob: read.logprob - 0.2 })));
   assert.ok(Math.abs(result.consistency.difference.median - 0.2) < 0.01);

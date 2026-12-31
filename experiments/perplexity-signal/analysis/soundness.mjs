@@ -82,9 +82,40 @@ function rereadOf(run, request) {
 const distribution = (values) => ({ tokens: values.length, ...Object.fromEntries([["q05", 0.05], ["q25", 0.25], ["median", 0.5], ["q75", 0.75], ["q95", 0.95]].map(([name, q]) => [name, quantile(values, q)])) });
 
 /**
- * A token's log-probability when generated less that when read again, matched by position and by ID. The verdict uses the
- * informative tokens before the first position whose IDs differ, since after it the two were scored after different text.
- * The mean difference with the value one position before and after shows an off-by-one, which the IDs would not.
+ * Each token of a reply with the token that reads it again, or with nothing. The two series begin at the same position.
+ * From there they are matched by the bytes they cover: text that the model wrote as one token can be split otherwise when
+ * it is read (`=file` against `=` and `file`), and then the positions part by one. A pair holds the same ID at the same
+ * byte of the reply. Returns null from the token that no later prompt holds.
+ */
+export function pairsOf(generated, read) {
+  const pairs = [];
+  if (!generated.length) return pairs;
+  let position = generated[0].position;
+  let written = 0;
+  let seen = 0;
+  for (const token of generated) {
+    // The read tokens that end before this one begins are passed.
+    for (let before = read.get(position); before && seen + before.bytes.length <= written && !(seen === written && before.id === token.id); before = read.get(position)) {
+      seen += before.bytes.length;
+      position++;
+    }
+    const again = read.get(position);
+    if (!again) break;
+    const same = seen === written && again.id === token.id;
+    pairs.push(same ? again : undefined);
+    written += token.bytes.length;
+    if (same) {
+      seen += again.bytes.length;
+      position++;
+    }
+  }
+  return pairs;
+}
+
+/**
+ * A token's log-probability when generated less that when read again, for the pairs of `pairsOf`. The verdict uses the
+ * informative tokens before the first one without a pair, since after it the two were scored after other tokens. The
+ * mean difference with the value one position before and after shows an off-by-one, which the IDs would not.
  */
 function consistencyOf(run, parameters) {
   const replies = [];
@@ -97,27 +128,26 @@ function consistencyOf(run, parameters) {
     const generated = generatedOf(request);
     if (!later || !generated.length) continue;
     const read = new Map(promptOf(later).map((token) => [token.position, token]));
+    const pairs = pairsOf(generated, read);
     let differ = 0;
-    let compared = 0;
     let firstDifferent = null;
-    for (const token of generated) {
-      const again = read.get(token.position);
-      if (!again) continue;
-      compared++;
-      if (again.id !== token.id) {
+    pairs.forEach((again, index) => {
+      const token = generated[index];
+      if (!again) {
         differ++;
         firstDifferent ??= token.i;
-        continue;
+        return;
       }
       same.push(token.logprob - again.logprob);
-      if (firstDifferent !== null) continue;
+      if (firstDifferent !== null) return;
       shared.push(token.logprob - again.logprob);
       if (-token.logprob >= parameters.informative_surprisal) informative.push(token.logprob - again.logprob);
       for (const shift of Object.keys(byShift)) {
-        const beside = read.get(token.position + Number(shift));
+        const beside = read.get(again.position + Number(shift));
         if (beside) byShift[shift].push(Math.abs(token.logprob - beside.logprob));
       }
-    }
+    });
+    const compared = pairs.length;
     replies.push({ request: request.n, read_again_in: later.n, positions: compared, ids_differ: differ, first_different: firstDifferent });
   }
   const positions = replies.reduce((sum, reply) => sum + reply.positions, 0);
