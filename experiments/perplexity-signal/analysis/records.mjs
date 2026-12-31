@@ -140,30 +140,53 @@ export function locateMessages(messages, joined) {
 /** What a reply said, from its raw response, for a reply that left no token records. Reads only the visible fields. */
 export function replyFromResponse(request) {
   const phases = { thinking: "", text: "", tool_call: "" };
-  const add = (message) => {
+  for (const message of piecesOf(request)) {
     phases.thinking += message?.reasoning_content ?? "";
     phases.text += message?.content ?? "";
     for (const call of message?.tool_calls ?? []) phases.tool_call += `${call.function?.name ? `\n${call.function.name} ` : ""}${call.function?.arguments ?? ""}`;
-  };
+  }
+  return Object.entries(phases).filter(([, text]) => text).map(([phase, text]) => ({ phase, text }));
+}
+
+/**
+ * The calls of a recorded reply, each as `{name, arguments}` with the arguments as the text the reply gave. A stream
+ * gives a call in pieces that name its place; where they name none, a piece with a name begins a call.
+ */
+export function callsFromResponse(request) {
+  const calls = [];
+  for (const message of piecesOf(request)) {
+    for (const call of message?.tool_calls ?? []) {
+      const at = call.index ?? (call.function?.name ? calls.length : calls.length - 1);
+      const one = (calls[at] ??= { name: "", arguments: "" });
+      one.name += call.function?.name ?? "";
+      one.arguments += call.function?.arguments ?? "";
+    }
+  }
+  return calls.filter(Boolean);
+}
+
+/** The pieces of a recorded reply in order: the deltas of a stream, or the one message of a whole reply. */
+function piecesOf(request) {
   const stream = join(request.folder, "response.sse");
   const whole = join(request.folder, "response.json");
+  const pieces = [];
   if (existsSync(stream)) {
     for (const line of readFileSync(stream, "utf8").split("\n")) {
       if (!line.startsWith("data:")) continue;
       try {
-        add(JSON.parse(line.slice(5)).choices?.[0]?.delta);
+        pieces.push(JSON.parse(line.slice(5)).choices?.[0]?.delta);
       } catch {
         // `[DONE]`, or a line cut by an abort.
       }
     }
   } else if (existsSync(whole)) {
     try {
-      add(readJson(whole).choices?.[0]?.message);
+      pieces.push(readJson(whole).choices?.[0]?.message);
     } catch {
       // An error page or a cut body has no reply.
     }
   }
-  return Object.entries(phases).filter(([, text]) => text).map(([phase, text]) => ({ phase, text }));
+  return pieces;
 }
 
 /** Runs a script's main function when the file is the one started, and prints its error as one line. */

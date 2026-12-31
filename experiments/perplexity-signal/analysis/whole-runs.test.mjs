@@ -1,4 +1,4 @@
-// The sixth look, on small run folders written here: what enters it, what is scored, and its three words.
+// The looks at whole runs, on small run folders written here: what enters each, what is scored, and the three words.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -9,7 +9,7 @@ import { after, test } from "node:test";
 import { NOISE, TOO_FEW, VERDICT, VISIBLE } from "./looks.mjs";
 import { openBatch, readJson, readLines, requestFolder, write, writeJson, writeLines } from "./records.mjs";
 import { random } from "./stats.mjs";
-import { WHOLE_RUNS, classOf, judgeRuns, readOutcomes, scoreRuns } from "./whole-runs.mjs";
+import { WHOLE_RUNS, classOf, judgeRuns, judgeSides, readOutcomes, scoreRuns } from "./whole-runs.mjs";
 
 const folder = mkdtempSync(join(tmpdir(), "whole-runs-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
@@ -20,14 +20,20 @@ const call = (name, args) => ({ function: { name, arguments: JSON.stringify(args
 const writing = call("write", { file_path: "/work/pong.html", content: "<html>\nPong\n</html>" });
 const reading = call("read", { file_path: "/work/pong.html" });
 
-/** Writes a run of the given replies `{calls, values}`; a value is the surprisal of one token of a call, its entropy half of that. */
+/**
+ * Writes a run of the given replies `{calls, values}`; a value is the surprisal of one token of a call, its entropy half
+ * of that. `from` is the request a reply's own goes on from, with that one's reply and its result unless it asks `again`
+ * with the same messages; `tools` are those it offered.
+ */
 function writeRun(batch, number, replies) {
   const run = join(folder, batch, `run-${number}`);
-  writeLines(join(run, "requests.jsonl"), replies.map((_, index) => ({ n: index + 1, path: "/v1/chat/completions", agent: "builder", extends: null })));
-  replies.forEach(({ calls, values }, index) => {
+  writeLines(join(run, "requests.jsonl"), replies.map(({ from = null, tools = ["read", "edit", "write"] }, index) => ({ n: index + 1, path: "/v1/chat/completions", agent: "builder", extends: from, tools })));
+  const sent = [];
+  replies.forEach(({ calls, values, from = null, again = false }, index) => {
     const request = join(run, "requests", requestFolder(index + 1));
     const token = (surprisal, phase, i) => ({ i, id: 7, bytes: [97], logprob: -surprisal, entropy: surprisal / 2, margin: 1, rank: 1, phase, top: [{ id: 7, logprob: -surprisal }] });
-    writeJson(join(request, "request.json"), { messages: [{ role: "user", content: "x" }] });
+    sent.push([...(from ? sent[from - 1] : [{ role: "user", content: "x" }]), ...(from && !again ? [{ role: "assistant", content: "" }, { role: "tool", content: "result" }] : [])]);
+    writeJson(join(request, "request.json"), { messages: sent[index] });
     write(join(request, "response.sse"), [...calls.map((one, at) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: at, ...one }] } }] })}\n\n`), "data: [DONE]\n\n"].join(""));
     // The thought is as uncertain as can be, so a score that takes it in is found out.
     if (values) writeLines(join(request, "generated.jsonl"), [token(50, "thinking", 0), ...values.map((value, at) => token(value, "tool_call", at + 1)), token(50, "end", values.length + 1)]);
@@ -37,7 +43,8 @@ const oneWrite = (values) => [{ calls: [writing], values }];
 
 const yes = { loads: "yes", ball_moves: "yes" };
 const no = { loads: "yes", ball_moves: "no" };
-const judge = (scores) => judgeRuns(scores, quick);
+const looksOf = (scores) => Object.fromEntries(judgeRuns(scores, quick).map((look) => [look.look, look]));
+const judge = (scores) => looksOf(scores).L6;
 const scoresOf = (...pairs) => scoreRuns(pairs.map(([batch, outcomes]) => {
   const runs = openBatch(join(folder, batch));
   writeLines(join(folder, `${batch}.jsonl`), outcomes);
@@ -59,7 +66,9 @@ test("an outcome has the class its items give it, whatever they are called", () 
   assert.equal(classOf(undefined), "no_outcome");
   assert.equal(classOf({ run: 1, file: false }), "no_file");
   assert.equal(classOf({ run: 1, file: false, loads: "no" }), "no_file");
-  assert.equal(classOf({ run: 1, file: true, first_error: "none" }), "no_file");
+  // The file is there and no item was decided: the run wrote its file, so it is no run without one.
+  assert.equal(classOf({ run: 1, file: true, first_error: "none" }), "undecided");
+  assert.equal(classOf({ run: 1, first_error: "none" }), "no_file");
   assert.equal(classOf({ run: 1, file: true, ...yes, first_error: "no such thing" }), "passed");
   assert.equal(classOf({ run: 1, an_item_nobody_expected: "no", loads: "unknown" }), "failed");
   assert.equal(classOf({ run: 1, loads: "yes", an_item_nobody_expected: "unknown" }), "undecided");
@@ -68,7 +77,7 @@ test("an outcome has the class its items give it, whatever they are called", () 
 test("failed runs written with more uncertain tokens are visible", () => {
   const look = judge(scoresOf(["effect", writeMixed("effect", 100, (failed, next) => values(30 + Math.floor(20 * next()), (failed ? 1.5 : 1) * (0.8 + 0.4 * next()), next))]));
   assert.equal(look.verdict, VISIBLE, JSON.stringify(look, null, 1));
-  assert.deepEqual([look.look, look.events, look.controls, look.thresholds], ["L6", 40, 60, VERDICT]);
+  assert.deepEqual([look.look, look.events, look.controls], ["L6", 40, 60]);
   for (const signal of Object.values(look.signals)) {
     assert.ok(signal.auc > 0.8 && signal.interval[0] > 0.5 && signal.interval[0] < signal.auc && signal.interval[1] > signal.auc);
     close(signal.p, 1 / 401);
@@ -104,8 +113,9 @@ test("length alone never makes the look visible, and the baseline says that it d
 });
 
 test("the area counts each pair of a failed and a passed run once, a tie as one half", () => {
-  const run = (number, group, score) => ({ run: `run-${number}`, class: group, tokens: 10 - score, signals: { surprisal: score, entropy: -score } });
-  const look = judge([run(1, "failed", 3), run(2, "failed", 1), run(3, "passed", 1), run(4, "passed", 2), run(5, "passed", 0)]);
+  const run = (number, group, score) => ({ run: `run-${number}`, group, tokens: 10 - score, signals: { surprisal: score, entropy: -score } });
+  const runs = [run(1, "failed", 3), run(2, "failed", 1), run(3, "passed", 1), run(4, "passed", 2), run(5, "passed", 0)];
+  const look = judgeSides("L6", ...["failed", "passed"].map((group) => runs.filter((one) => one.group === group)), quick);
   // 3 is above all three; 1 ties with 1, is below 2 and above 0.
   close(look.signals.surprisal.auc, 4.5 / 6);
   close(look.signals.entropy.auc, 1.5 / 6);
@@ -126,23 +136,120 @@ test("runs without a clear outcome or without the call are left out and counted"
     { run: 7, ...yes }, { run: 8, ...no }, { run: 9, ...no }, { run: 10, ...no },
   ]]);
   const look = judge(scores);
-  assert.deepEqual([look.events, look.controls, look.left_out], [1, 1, { undecided: 1, no_file: 2, no_outcome: 1, no_call: 3, impossible_values: 1 }]);
+  assert.deepEqual([look.events, look.controls, look.left_out], [1, 1, { undecided: 2, no_file: 1, no_outcome: 1, no_call: 3, impossible_values: 1 }]);
   assert.equal(scores.length, 10);
-  assert.deepEqual(scores[7], { batch: "left", run: "run-8", class: "failed", request: null, tokens: null, signals: null, impossible: null });
-  assert.deepEqual([scores[0].impossible, scores[9].impossible], [0, 1]);
+  assert.deepEqual([scores[7].batch, scores[7].run, scores[7].class], ["left", "run-8", "failed"]);
+  assert.deepEqual(scores[7].L6, { left_out: "no_call", request: null, tokens: null, signals: null, impossible: null });
+  assert.deepEqual([scores[0].L6.impossible, scores[9].L6.impossible], [0, 1]);
 });
 
 test("without a passed run there is nothing to compare", () => {
-  const look = judge([{ run: "run-1", class: "failed", tokens: 1, signals: { surprisal: 1, entropy: 1 } }]);
+  writeRun("lone", 1, oneWrite([1]));
+  const look = judge(scoresOf(["lone", [{ run: 1, ...no }]]));
   assert.deepEqual([look.verdict, look.events, look.controls, look.signals, look.baseline], [TOO_FEW, 1, 0, {}, null]);
 });
 
 test("the tokens scored are those of the calls of the last reply that wrote the file", () => {
   writeRun("twice", 1, [{ calls: [writing], values: [9, 9, 9] }, { calls: [reading, writing], values: [0, 1, 2, 3, 4] }, { calls: [reading], values: [7] }]);
-  const [score] = scoresOf(["twice", [{ run: 1, ...yes }]]);
+  const [{ L6: score }] = scoresOf(["twice", [{ run: 1, ...yes }]]);
   assert.deepEqual([score.request, score.tokens], [2, 5]);
   close(score.signals.surprisal, 3.6);
   close(score.signals.entropy, 1.8);
+});
+
+test("a call that arrives in pieces, its arguments over several lines, is read as one call", () => {
+  writeRun("pieces", 1, [{ calls: [reading], values: [1, 2] }, { calls: [reading], values: [3], from: 1 }]);
+  const piece = (index, part) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index, function: part }] } }] })}\n\n`;
+  // The second call begins before the first one ends, and the arguments of the first have line breaks between their fields.
+  write(join(folder, "pieces", "run-1", "requests", requestFolder(1), "response.sse"), [
+    piece(0, { name: "write" }), piece(0, { arguments: '{\n  "file_path": "/work/pong.html",' }), piece(1, { name: "read", arguments: '{"file_path":' }),
+    piece(0, { arguments: '\n  "content": "<html>\\nPong\\n</html>"\n}' }), piece(1, { arguments: '"notes.md"}' }), "data: [DONE]\n\n",
+  ].join(""));
+  const [{ L6, L8 }] = scoresOf(["pieces", [{ run: 1, ...yes }]]);
+  assert.deepEqual([L6.left_out, L6.request, L6.tokens], [null, 1, 2]);
+  // Both calls are of tools the request offered, so the run does not begin with a wrong call.
+  assert.equal(L8.left_out, "no_wrong_call");
+});
+
+const wrong = call("write_file", { path: "pong.html", content: "Pong" });
+/** A run that begins with a wrong call and goes on from its error; the first two replies have the given surprisals. */
+const startsWrong = (first, second, ...later) => [{ calls: [wrong], values: first }, { calls: [reading], values: second, from: 1 }, ...later];
+
+/** A batch where `share` runs of ten end without the file; `scaleOf(lost)` gives how uncertain the first two replies are. */
+function writeLost(batch, runs, share, scaleOf) {
+  const next = random(batch);
+  return Array.from({ length: runs }, (_, index) => {
+    const lost = index % 10 < share;
+    writeRun(batch, index + 1, startsWrong(...scaleOf(lost).map((scale) => values(30, scale * (0.8 + 0.4 * next()), next)), ...(lost ? [] : oneWrite(values(10, 1, next)))));
+    return { run: index + 1, ...(lost ? { file: false } : index % 10 === 9 ? no : yes) };
+  });
+}
+
+test("a difference in the reply to the error is visible in L7 alone, and one in the first reply in L8 alone", () => {
+  const cases = { "at-the-error": [(lost) => [1, lost ? 1.6 : 1], "L7", "L8"], "at-the-start": [(lost) => [lost ? 1.6 : 1, 1], "L8", "L7"] };
+  for (const [batch, [scaleOf, seen, unseen]] of Object.entries(cases)) {
+    const looks = looksOf(scoresOf([batch, writeLost(batch, 100, 4, scaleOf)]));
+    assert.deepEqual([looks[seen].verdict, looks[unseen].verdict], [VISIBLE, NOISE], JSON.stringify(looks, null, 1));
+    for (const name of [seen, unseen]) assert.deepEqual([looks[name].events, looks[name].controls], [40, 60]);
+    assert.ok(Object.values(looks[seen].signals).every(({ auc, p }) => auc > 0.8 && p < 0.01));
+  }
+});
+
+test("few runs without the file are not enough events for L7 and L8, while L6 is judged by its own", () => {
+  const next = random("own");
+  const outcomes = Array.from({ length: 80 }, (_, index) => {
+    const kind = ["lost", "failed", "failed", "passed"][index % 8 === 4 ? 3 : index % 4];
+    const scale = kind === "failed" ? 2 : 1;
+    writeRun("own", index + 1, startsWrong(values(20, kind === "lost" ? 3 : 1, next), values(20, kind === "lost" ? 3 : 1, next), ...(kind === "lost" ? [] : oneWrite(values(20, scale, next)))));
+    return { run: index + 1, ...{ lost: { file: false }, failed: no, passed: yes }[kind] };
+  });
+  const { L6, L7, L8 } = looksOf(scoresOf(["own", outcomes]));
+  assert.deepEqual([L6.verdict, L6.events, L6.controls, L6.left_out.no_file], [VISIBLE, 40, 30, 10]);
+  for (const look of [L7, L8]) {
+    assert.deepEqual([look.verdict, look.events, look.controls], [TOO_FEW, 10, 70]);
+    assert.ok(look.signals.surprisal.auc > 0.9 && look.baseline.interval.length === 2);
+  }
+});
+
+test("only runs that begin with a wrong call enter L7 and L8, any game is a control, and what is missing is counted", () => {
+  writeRun("lead", 1, startsWrong([1, 2], [1, 2]));
+  writeRun("lead", 2, startsWrong([1, 2], [1, 2], ...oneWrite([1, 2])));
+  // The first reply calls offered tools only; a wrong call that comes later does not count.
+  writeRun("lead", 3, [{ calls: [reading, writing], values: [1] }, { calls: [wrong], values: [1], from: 1 }]);
+  writeRun("lead", 4, [{ calls: [], values: [1] }, { calls: [reading], values: [1], from: 1 }]);
+  // Nothing goes on from the first request: there is no other, or the other begins a conversation of its own.
+  writeRun("lead", 5, [{ calls: [reading, wrong], values: [1] }]);
+  writeRun("lead", 6, [{ calls: [wrong], values: [1] }, ...oneWrite([1])]);
+  writeRun("lead", 7, startsWrong([1], null));
+  writeRun("lead", 8, startsWrong(null, [1]));
+  writeRun("lead", 9, startsWrong([1, -1], [1]));
+  writeRun("lead", 10, startsWrong([1], [1]));
+  writeRun("lead", 11, startsWrong([1], [1]));
+  const scores = scoresOf(["lead", [
+    { run: 1, file: false }, { run: 2, ...no }, { run: 3, ...yes }, { run: 4, file: false }, { run: 5, file: false }, { run: 6, ...yes }, { run: 7, file: false },
+    { run: 8, ...yes }, { run: 9, file: false }, { run: 11, loads: "unknown" },
+  ]]);
+  const { L6, L7, L8 } = looksOf(scores);
+  assert.deepEqual(L7.left_out, { no_outcome: 1, no_wrong_call: 2, no_reply: 3, impossible_values: 0 });
+  assert.deepEqual(L8.left_out, { no_outcome: 1, no_wrong_call: 2, no_reply: 1, impossible_values: 1 });
+  // Events: 1, 9 in L7, and 1, 5, 7 in L8. Controls: 2, 8, 11 in L7, and 2, 6, 11 in L8.
+  assert.deepEqual([L7.events, L7.controls, L8.events, L8.controls], [2, 3, 3, 3]);
+  // The broken game of run 2 is an event of L6 and a control of the others.
+  assert.deepEqual([L6.events, scores[1].class, scores[1].L6.left_out, scores[1].L7.left_out, scores[1].L8.left_out], [1, "failed", null, null, null]);
+  assert.deepEqual(scores[2].L8, { left_out: "no_wrong_call", request: null, tokens: null, signals: null, impossible: null });
+});
+
+test("L8 scores the whole first reply and L7 the whole reply to the first request that goes on from it with more messages, without the end token", () => {
+  // The second request begins a conversation of its own, and the third asks the first again: neither has read the error.
+  writeRun("whole", 1, [
+    { calls: [wrong], values: [0, 1, 2, 3] }, { calls: [reading], values: [9] }, { calls: [reading], values: [9], from: 1, again: true },
+    { calls: [reading], values: [0, 0, 0], from: 1 }, { calls: [reading], values: [9], from: 1 },
+  ]);
+  const [{ L7, L8 }] = scoresOf(["whole", [{ run: 1, file: false }]]);
+  assert.deepEqual([L8.request, L8.tokens, L7.request, L7.tokens], [1, 5, 4, 4]);
+  // With the thought, of 50: 0 1 2 3 50, and 0 0 0 50.
+  close(L8.signals.surprisal, 3 + 0.6 * 47);
+  close(L7.signals.surprisal, 0.7 * 50);
 });
 
 test("a run name in two batches is refused, and so is an outcome of no run or a second one", () => {
@@ -161,7 +268,12 @@ test("the script reads several batches, writes both files, and repeats itself", 
   const result = start("out", ...third, "--bootstrap", "50", "--permutations", "50");
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /^L6 not enough events \(2 failed runs, 2 passed\)/);
+  assert.match(result.stdout, /^L7 not enough events \(0 runs without the file, 0 with it\)/m);
+  assert.match(result.stdout, /^L8 left out: no_outcome 0, no_wrong_call 4, no_reply 0, impossible_values 0$/m);
   const look = readJson(join(folder, "out", "whole-runs.json"));
+  assert.deepEqual(Object.keys(look), ["looks", "batches", "thresholds", "parameters"]);
+  assert.deepEqual(look.looks.map((one) => one.look), ["L6", "L7", "L8"]);
+  assert.deepEqual(look.thresholds, VERDICT);
   assert.deepEqual(look.parameters, { ...WHOLE_RUNS, bootstrap: 50, permutations: 50 });
   assert.deepEqual(look.batches.map(({ sha256, ...batch }) => batch), [{ batch: "second", outcomes: "second.outcomes.jsonl", runs: 2 }, { batch: "third", outcomes: "third.outcomes.jsonl", runs: 2 }]);
   assert.match(look.batches[0].sha256, /^[0-9a-f]{64}$/);

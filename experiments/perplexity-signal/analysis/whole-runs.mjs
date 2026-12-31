@@ -1,28 +1,34 @@
-// The sixth look, fixed before any value of the second batch was read: does the model's uncertainty while it writes the
-// game tell the runs whose game fails the checklist from those whose game passes it? A run is one event or one control,
-// and a script decided its outcome, so there is no annotator and nothing to match.
+// The looks at whole runs, fixed before any value of the batches they read was opened. L6: does the model's uncertainty
+// while it writes the game tell the runs whose game fails the checklist from those whose game passes it? L7 and L8: does
+// its uncertainty in the lead's reply to the error of a wrong call, or in the reply with that call, tell the runs that
+// end without the file from those that end with it? A run is one event or one control, and a script decided its outcome,
+// so there is no annotator and nothing to match.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { LOOKS, TOO_FEW, VERDICT, drawAgain, groupsOf, verdictOfLook } from "./looks.mjs";
-import { generatedOf, generatedWithTop, openBatch, parametersOf, readLines, replyFromResponse, runScript, writeJson, writeLines } from "./records.mjs";
+import { callsFromResponse, generatedOf, generatedWithTop, openBatch, parametersOf, readLines, runScript, writeJson, writeLines } from "./records.mjs";
 import { SIGNALS, annotate, summary } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
 import { matchedAuc, percentileInterval, permutationP, random, sampleWithout } from "./stats.mjs";
 
-/** The parameters of this look, each with the default the other looks have. */
+/** The parameters of these looks, each with the default the other looks have. */
 export const WHOLE_RUNS = { quantile: LOOKS.quantile, seed: LOOKS.seed, bootstrap: LOOKS.bootstrap, permutations: LOOKS.permutations };
 
 const FILE = "pong.html";
 const NAMES = ["surprisal", "entropy"];
 const ANSWERS = ["yes", "no", "unknown"];
 
-/** The class of an outcome line: `failed`, `passed`, `undecided`, `no_file`, or `no_outcome` when there is no line. */
+/**
+ * The class of an outcome line: `failed`, `passed`, `undecided`, `no_file`, or `no_outcome` when there is no line. A
+ * line that says the file is there and decides no item is `undecided`: the run did write its file.
+ */
 export function classOf(outcome) {
   if (!outcome) return "no_outcome";
   const items = Object.values(outcome).filter((value) => ANSWERS.includes(value));
-  if (outcome.file === false || !items.length) return "no_file";
+  if (outcome.file === false || (!items.length && outcome.file !== true)) return "no_file";
+  if (!items.length) return "undecided";
   if (items.includes("no")) return "failed";
   return items.every((value) => value === "yes") ? "passed" : "undecided";
 }
@@ -39,93 +45,139 @@ export function readOutcomes(file, runs) {
   return outcomes;
 }
 
+/** The calls of a request's reply, each as `{name, args}`; the arguments of a call that was cut are null. */
+const callsOf = (request) => callsFromResponse(request).map(({ name, arguments: text }) => {
+  try {
+    return { name, args: JSON.parse(text) };
+  } catch {
+    return { name, args: null };
+  }
+});
+
 /**
  * Whether a request's reply holds a whole call that writes the game: one that gives a path ending in the file's name
  * and the file's `content`. So a call that reads, edits or presents the file is none, and nor is one that was cut.
  */
-export function writesTheGame(request) {
-  // One line per call, its name and then its arguments: JSON text has no line break of its own.
-  const calls = replyFromResponse(request).find(({ phase }) => phase === "tool_call")?.text.split("\n") ?? [];
-  return calls.some((call) => {
-    try {
-      const { file_path: filePath, path = filePath, content } = JSON.parse(call.slice(call.indexOf(" ") + 1));
-      return typeof path === "string" && path.endsWith(FILE) && typeof content === "string";
-    } catch {
-      return false;
-    }
-  });
-}
+export const writesTheGame = (request) => callsOf(request).some(({ args }) => {
+  const { file_path: filePath, path = filePath, content } = args ?? {};
+  return typeof path === "string" && path.endsWith(FILE) && typeof content === "string";
+});
+
+/** Whether a request's reply calls a tool that the request did not offer. */
+export const callsAnUnknownTool = (request) => callsOf(request).some(({ name }) => !(request.tools ?? []).includes(name));
+
+/** The reply that L7 or L8 scores, found by `pick` from the run's first request; only runs that begin with a wrong call have one. */
+const afterAWrongCall = (pick) => (run) => {
+  const [first] = run.requests;
+  return first && callsAnUnknownTool(first) ? { request: pick(run, first), missing: "no_reply" } : { missing: "no_wrong_call" };
+};
 
 /**
- * The scores of a run's last reply that wrote the game: `{request, tokens, signals, impossible}`, all null when there is
- * none or it left no records. `impossible` counts the scored tokens with a value that cannot be, by the soundness check.
+ * The looks. `sides` names the events and the controls, and `sideOf` gives a class its side: `events`, `controls`, or
+ * null for a run that is left out by its class. `replyOf` gives the request whose reply is scored, and the reason a run
+ * is left out for when there is none or it left no records; `scored` says which of the reply's tokens count.
  */
-export function scoreOf(run, parameters) {
-  const request = run.requests.findLast(writesTheGame);
-  const rows = request ? annotate(generatedOf(request), SIGNALS).filter((row) => row.phase === "tool_call") : [];
-  if (!rows.length) return { request: null, tokens: null, signals: null, impossible: null };
+const WHOLE_RUN_LOOKS = {
+  L6: {
+    title: "Runs whose game fails the checklist",
+    sides: ["failed runs", "passed"],
+    sideOf: (name) => ({ failed: "events", passed: "controls" })[name] ?? null,
+    reasons: ["undecided", "no_file", "no_outcome", "no_call", "impossible_values"],
+    replyOf: (run) => ({ request: run.requests.findLast(writesTheGame), missing: "no_call" }),
+    scored: ({ phase }) => phase === "tool_call",
+  },
+  ...Object.fromEntries([
+    ["L7", "Runs that end without the file, by the lead's reply to the error", (run, first) => run.requests.find((request) => request.parent === first && request.body.messages.length > first.body.messages.length)],
+    ["L8", "Runs that end without the file, by the lead's first reply", (_, first) => first],
+  ].map(([look, title, pick]) => [look, {
+    title,
+    sides: ["runs without the file", "with it"],
+    sideOf: (name) => (name === "no_outcome" ? null : name === "no_file" ? "events" : "controls"),
+    reasons: ["no_outcome", "no_wrong_call", "no_reply", "impossible_values"],
+    replyOf: afterAWrongCall(pick),
+    scored: ({ phase }) => phase !== "end",
+  }])),
+};
+
+/**
+ * The scores of the reply that a look takes from a run: `{left_out, request, tokens, signals, impossible}`. `left_out`
+ * is the reason the run does not enter the look, or null. The rest is null when there is no such reply or it left no
+ * records. `impossible` counts the scored tokens with a value that cannot be, by the soundness check.
+ */
+export function scoreOf(run, name, look, parameters) {
+  const { sideOf, replyOf, scored } = WHOLE_RUN_LOOKS[look];
+  const byClass = sideOf(name) ? null : name;
+  const { request, missing } = replyOf(run);
+  const rows = request ? annotate(generatedOf(request), SIGNALS).filter(scored) : [];
+  if (!rows.length) return { left_out: byClass ?? missing, request: null, tokens: null, signals: null, impossible: null };
   const figures = summary(rows, { ...SIGNALS, quantile: parameters.quantile });
-  const impossible = generatedWithTop(request).filter((token) => token.phase === "tool_call" && checkGenerated(token).length).length;
-  return { request: request.n, tokens: figures.tokens, signals: Object.fromEntries(NAMES.map((name) => [name, figures[`${name}_quantile`]])), impossible };
+  const impossible = generatedWithTop(request).filter((token) => scored(token) && checkGenerated(token).length).length;
+  return {
+    left_out: byClass ?? (impossible ? "impossible_values" : null), request: request.n, tokens: figures.tokens,
+    signals: Object.fromEntries(NAMES.map((signal) => [signal, figures[`${signal}_quantile`]])), impossible,
+  };
 }
 
-/** Every run of the batches `{batch, runs, outcomes}` with the class of its outcome and its scores. Refuses a run name that occurs twice. */
+/** Every run of the batches `{batch, runs, outcomes}` with the class of its outcome and its scores in each look. Refuses a run name that occurs twice. */
 export function scoreRuns(batches, parameters) {
   const seen = new Map();
   return batches.flatMap(({ batch, runs, outcomes }) => runs.map((run) => {
     if (seen.has(run.name)) throw new Error(`${run.name} is in two batches, ${seen.get(run.name)} and ${batch}: run names must be unique`);
     seen.set(run.name, batch);
-    return { batch, run: run.name, class: classOf(outcomes.get(run.name)), ...scoreOf(run, parameters) };
+    const name = classOf(outcomes.get(run.name));
+    return { batch, run: run.name, class: name, ...Object.fromEntries(Object.keys(WHOLE_RUN_LOOKS).map((look) => [look, scoreOf(run, name, look, parameters)])) };
   }));
 }
 
-/** The area for telling failed from passed runs by a score; all the runs are one item, so it is the plain area. Null when a side is empty. */
-const areaOf = (failed, passed, score) => matchedAuc([{ events: failed.map(score), controls: passed.map(score) }]);
+/** The area for telling events from controls by a score; all the runs are one item, so it is the plain area. Null when a side is empty. */
+const areaOf = (events, controls, score) => matchedAuc([{ events: events.map(score), controls: controls.map(score) }]);
 
-/** The sixth look on the lines of `scoreRuns`, in the shape of a look of `looks.json`, with the baseline beside its signals. */
-export function judgeRuns(scores, parameters = WHOLE_RUNS) {
-  const leftOut = { undecided: 0, no_file: 0, no_outcome: 0, no_call: 0, impossible_values: 0 };
-  const entered = scores.filter((run) => {
-    const reason = !["failed", "passed"].includes(run.class) ? run.class : !run.signals ? "no_call" : run.impossible ? "impossible_values" : null;
-    if (reason) leftOut[reason]++;
-    return !reason;
-  });
-  const failed = entered.filter((run) => run.class === "failed");
-  const passed = entered.filter((run) => run.class === "passed");
-  const base = { look: "L6", title: "Runs whose game fails the checklist", events: failed.length, controls: passed.length };
-  const rest = { left_out: leftOut, thresholds: VERDICT, parameters };
-  if (!failed.length || !passed.length) return { ...base, verdict: TOO_FEW, signals: {}, baseline: null, ...rest };
-
-  const seeded = (purpose) => random(`${parameters.seed}:L6:${purpose}`);
+/** The verdict, the signals and the baseline of two lists of runs `{run, tokens, signals}`. The look's name seeds the draws. */
+export function judgeSides(look, events, controls, parameters = WHOLE_RUNS) {
+  if (!events.length || !controls.length) return { verdict: TOO_FEW, signals: {}, baseline: null };
+  const seeded = (purpose) => random(`${parameters.seed}:${look}:${purpose}`);
   const signalOf = (name) => (run) => run.signals[name];
-  const lengthOf = (run) => run.tokens;
-  // The failed runs share the passed ones as controls, so an interval needs both drawn again.
+  // The events share the controls, so an interval needs both drawn again.
   const stream = seeded("bootstrap");
-  const again = Array.from({ length: parameters.bootstrap }, () => [drawAgain(failed, stream), drawAgain(passed, stream)]);
-  const figuresOf = (score) => ({ auc: areaOf(failed, passed, score), interval: percentileInterval(again.map((drawn) => areaOf(...drawn, score)), VERDICT.interval) });
+  const again = Array.from({ length: parameters.bootstrap }, () => [drawAgain(events, stream), drawAgain(controls, stream)]);
+  const figuresOf = (score) => ({ auc: areaOf(events, controls, score), interval: percentileInterval(again.map((drawn) => areaOf(...drawn, score)), VERDICT.interval) });
   // The outcomes move among the runs. The two signals share the p: each is compared with the better one of every shuffle.
+  const entered = [...events, ...controls];
   const next = seeded("permutation");
   const best = Array.from({ length: parameters.permutations }, () => {
     const order = [...sampleWithout(entered.length, next)].map((index) => entered[index]);
-    return Math.max(...NAMES.map((name) => areaOf(order.slice(0, failed.length), order.slice(failed.length), signalOf(name))));
+    return Math.max(...NAMES.map((name) => areaOf(order.slice(0, events.length), order.slice(events.length), signalOf(name))));
   });
   const groups = Object.entries(groupsOf(entered.map((run) => run.run)));
   const signals = Object.fromEntries(NAMES.map((name) => {
     const { auc, interval } = figuresOf(signalOf(name));
-    const within = (members) => areaOf(failed.filter((run) => members.includes(run.run)), passed.filter((run) => members.includes(run.run)), signalOf(name));
+    const within = (members) => areaOf(...[events, controls].map((side) => side.filter((run) => members.includes(run.run))), signalOf(name));
     return [name, {
       auc, opposite_direction: auc <= 1 - VERDICT.auc, interval, p: permutationP(auc, best),
       by_group: Object.fromEntries(groups.map(([group, members]) => [group, within(members)])),
     }];
   }));
-  const length = figuresOf(lengthOf);
+  const length = figuresOf((run) => run.tokens);
   const larger = Math.max(...NAMES.map((name) => signals[name].auc));
   return {
-    ...base, verdict: verdictOfLook(failed.length, signals), signals,
+    verdict: verdictOfLook(events.length, signals), signals,
     // Beside the signals, never among them: it takes no part in the verdict.
     baseline: { name: "tokens", ...length, at_least_as_large_as_the_signals: length.auc >= larger - 1e-12 },
-    ...rest,
   };
+}
+
+/** The three looks on the lines of `scoreRuns`, each in the shape of a look of `looks.json`, with its baseline beside its signals. */
+export function judgeRuns(scores, parameters = WHOLE_RUNS) {
+  return Object.entries(WHOLE_RUN_LOOKS).map(([look, { title, sideOf, reasons }]) => {
+    const leftOut = Object.fromEntries(reasons.map((reason) => [reason, 0]));
+    const sides = { events: [], controls: [] };
+    for (const { run, class: name, [look]: score } of scores) {
+      if (score.left_out) leftOut[score.left_out]++;
+      else sides[sideOf(name)].push({ run, ...score });
+    }
+    const { events, controls } = sides;
+    return { look, title, events: events.length, controls: controls.length, ...judgeSides(look, events, controls, parameters), left_out: leftOut };
+  });
 }
 
 const figure = ({ auc, interval }) => `${auc.toFixed(3)} [${interval.map((value) => value.toFixed(3)).join(", ")}]`;
@@ -140,12 +192,15 @@ await runScript(import.meta.url, "<output folder> <batch> <outcomes.jsonl> [<bat
     return { batch: basename(resolve(path)), file: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs, outcomes: readOutcomes(file, runs) };
   });
   const scores = scoreRuns(batches, parameters);
-  const look = judgeRuns(scores, parameters);
+  const looks = judgeRuns(scores, parameters);
   // Names and not whole paths, which would tell the user of the computer.
-  writeJson(join(folder, "whole-runs.json"), { ...look, batches: batches.map(({ batch, file, sha256, runs }) => ({ batch, outcomes: file, sha256, runs: runs.length })) });
+  const read = batches.map(({ batch, file, sha256, runs }) => ({ batch, outcomes: file, sha256, runs: runs.length }));
+  writeJson(join(folder, "whole-runs.json"), { looks, batches: read, thresholds: VERDICT, parameters });
   writeLines(join(folder, "whole-runs.scores.jsonl"), scores);
-  const { signals, baseline } = look;
-  console.log(`L6 ${look.verdict} (${look.events} failed runs, ${look.controls} passed): ${Object.entries(signals).map(([name, signal]) => `${name} ${figure(signal)} p=${signal.p.toFixed(4)}`).join("; ")}`);
-  if (baseline) console.log(`Baseline, the number of tokens: ${figure(baseline)}, ${baseline.at_least_as_large_as_the_signals ? "at least as large as" : "smaller than"} the signals`);
-  console.log(`Left out: ${Object.entries(look.left_out).map(([reason, count]) => `${reason} ${count}`).join(", ")}`);
+  for (const { look, verdict, events, controls, signals, baseline, left_out: leftOut } of looks) {
+    const [failing, others] = WHOLE_RUN_LOOKS[look].sides;
+    console.log(`${look} ${verdict} (${events} ${failing}, ${controls} ${others}): ${Object.entries(signals).map(([name, signal]) => `${name} ${figure(signal)} p=${signal.p.toFixed(4)}`).join("; ")}`);
+    if (baseline) console.log(`${look} baseline, the number of tokens: ${figure(baseline)}, ${baseline.at_least_as_large_as_the_signals ? "at least as large as" : "smaller than"} the signals`);
+    console.log(`${look} left out: ${Object.entries(leftOut).map(([reason, count]) => `${reason} ${count}`).join(", ")}`);
+  }
 });
