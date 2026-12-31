@@ -33,6 +33,7 @@ A run that fails is written down and the next one starts. When LWIE cannot be ha
 | `--config` | none | A JSON file with any of these options by name; the command line wins. `lwie-repo` is told from the file's own folder. [`launcher/mac.json`](launcher/mac.json) is the one for the Apple machine |
 | `--dry` | off | A model that plays Mini Coder's team with fixed answers takes LWIE's place |
 | `--runs` | 3 | How many runs; run N has seed N |
+| `--first-run` | 1 | The number of the first run, for a batch whose runs are to have seeds that no earlier batch used |
 | `--task` | Pong in one HTML file | What the user asks |
 | `--minutes` | 120 | The time cap of a run |
 | `--context` | 32768 | The context LWIE has to serve. It is set on LWIE, when it loads the model (`-c 32768`); LittleWhale reads it from the model list, and the command refuses another one |

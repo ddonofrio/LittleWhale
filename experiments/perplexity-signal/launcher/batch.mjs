@@ -58,9 +58,14 @@ export class Batch {
       else this.signal.addEventListener("abort", stop, { once: true });
     });
 
+  /** The numbers of the runs of this command: `--runs` of them, from `--first-run`. A run's number is its seed. */
+  #numbers() {
+    return Array.from({ length: this.settings.runs }, (_, i) => this.settings.firstRun + i);
+  }
+
   /** The numbers of the runs still to do. A run is done when its `run.json` is there. */
   #pending() {
-    const numbers = Array.from({ length: this.settings.runs }, (_, i) => i + 1);
+    const numbers = this.#numbers();
     const folder = (n) => join(this.folder, `run-${n}`);
     const broken = numbers.filter((n) => existsSync(folder(n)) && !existsSync(join(folder(n), "run.json")));
     if (broken.length) throw new Error(`${broken.map(folder).join(", ")}: a run that was cut off without its run.json. Move it out of the batch and give the command again`);
@@ -72,7 +77,7 @@ export class Batch {
     const pending = this.#pending();
     const manifestPath = join(this.folder, "manifest.json");
     const earlier = existsSync(manifestPath) ? readJson(manifestPath) : null;
-    const { batch, runs, probeOnly, replay, lastOnly, ...fixed } = this.settings;
+    const { batch, runs, firstRun, probeOnly, replay, lastOnly, ...fixed } = this.settings;
     if (this.settings.dry) fixed.lwie = "the dry model";
     const { programs, computer } = await versionsOf(this.settings);
     if (earlier) {
@@ -82,7 +87,7 @@ export class Batch {
     }
     let recorder;
     const manifest = earlier ?? { created_at: new Date().toISOString(), ended_at: null, command: null, programs, computer, settings: fixed, seeds: null, context: null, model: null, lwie: null, littlewhale: null, runs: [] };
-    Object.assign(manifest, { command: process.argv, ended_at: null, seeds: Array.from({ length: runs }, (_, i) => i + 1) });
+    Object.assign(manifest, { command: process.argv, ended_at: null, seeds: this.#numbers() });
     const save = (more = {}) => writeJson(manifestPath, Object.assign(manifest, more));
     save();
     try {
@@ -99,7 +104,7 @@ export class Batch {
         save({ runs: runFolders(this.folder).filter((folder) => existsSync(join(folder, "run.json"))).map((folder) => readJson(join(folder, "run.json"))) });
         if (this.signal.aborted) break;
       }
-      return manifest.runs.length === runs && manifest.runs.every(({ outcome }) => outcome === "answered");
+      return this.#numbers().every((n) => manifest.runs.find(({ run }) => run === n)?.outcome === "answered");
     } finally {
       await recorder?.close();
       save({ ended_at: new Date().toISOString() });

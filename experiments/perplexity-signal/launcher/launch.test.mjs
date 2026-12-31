@@ -80,6 +80,17 @@ async function endless(t) {
   return server;
 }
 
+test("a batch can begin at a later run, which keeps its number as its seed", async (t) => {
+  const { url } = await model(t);
+  const at = place(["answer", "answer"]);
+  const { code, said } = await go(at, ["--lwie", url, "--first-run", "31", "--runs", "2", "--no-replay"]);
+  assert.equal(code, 0, said);
+  assert.ok(!existsSync(at.run(1)) && existsSync(at.run(31)) && existsSync(at.run(32)) && !existsSync(at.run(33)));
+  assert.equal(json(at.run(31, "requests/0001/request.json")).seed, 3_100_001);
+  assert.deepEqual([json(at.run(32)).seed, json(join(at.batch, "manifest.json")).seeds], [32, [31, 32]]);
+  assert.throws(() => settingsOf(["--batch", "b", "--first-run", "0"]), /--first-run/);
+});
+
 test("a run over its time is stopped, and its open request is kept as aborted", async (t) => {
   const { url } = await endless(t);
   const at = place(["ask"]);
