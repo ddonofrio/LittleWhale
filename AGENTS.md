@@ -48,6 +48,7 @@ Start at the [README](README.md); each folder's README lists the folders under i
 - [`trainings/`](trainings/README.md): the predefined trainings of Agent training, each a set-up with no model chosen; to add or change one.
 - [`problem-sets/`](problem-sets/README.md): the problem sets Agent training runs an agent on, and their base structure; to make or change one.
 - [`references/`](references/README.md): the reference library of Agent training, LittleWhale's own yardsticks; to read or refresh one, as its [DEVELOPMENT.md](references/DEVELOPMENT.md) says.
+- [`experiments/perplexity-signal/`](experiments/perplexity-signal/README.md): a research experiment that records a model's uncertainty about each token while an agent works, and analyses the recordings; LittleWhale itself does not use it. Its [DEVELOPMENT.md](experiments/perplexity-signal/DEVELOPMENT.md) covers changing it.
 - [`vendor/deepseek/`](vendor/deepseek/README.md), [`vendor/kilo/`](vendor/kilo/VENDORED.md), [`vendor/unsloth/`](vendor/unsloth/VENDORED.md): DeepSeek Harness, the runtime underneath, changed only by its own rules (see below); Kilo Code's and Unsloth Studio's sources, to check how they behave.
 - [`.agents/`](.agents/README.md): the development log and the agent skills; for the log entry a change needs.
 - `.claude/`: Claude Code's entry point; `skills` links to `.agents/skills`.

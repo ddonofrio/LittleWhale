@@ -1,0 +1,65 @@
+# Analysis of the recorded runs
+
+The scripts that answer one question about a batch of recorded runs: do the model's own uncertainty values look different at the moments where the agent goes wrong? What is looked at, and what counts, was fixed before any run existed; the scripts carry that procedure out and nothing else. They need Node 22 or later and no package.
+
+A batch is a folder with a `run-1`, `run-2`, ... in the recorder's format. The scripts only read it. Keep everything they write in another folder, `<work>` below.
+
+## The order
+
+| # | Command | Reads | Writes |
+|---|---|---|---|
+| 1 | `node soundness.mjs <batch> <work>/soundness` | All records | `run-N.json`: the sanity of the values, the agreement of the two sides, the positive control, and `sound`. Exits with 1 when a run is not sound |
+| 2 | `node blind-bundle.mjs <batch> <work>/bundle` | Messages, tool names, the text of the tokens, `environment/` | `run-N/`: `HOW-TO-MARK.md`, `conversations/*.txt`, `files/` |
+| 3 | Two annotators mark each run, alone, as `HOW-TO-MARK.md` says | Their copy of the bundle only | One marks file each per run |
+| 4 | `node resolve-marks.mjs <batch>/run-N <annotator> <marks.jsonl> <work>/markings`, per run and annotator | The marks; the bytes and positions of the tokens | `run-N.<annotator>.events.jsonl` |
+| 5 | `node freeze-events.mjs <batch> <work>/markings` | The markings | `freeze.json`: the digest of every file in the folder |
+| 6 | `node signals.mjs <batch> <work>/signals` | All records | `parameters.json`, and per run `tokens`, `windows`, `replies`, `tool-results` and `low-surprisal`, each `.jsonl` |
+| 7 | `node looks.mjs <batch> <work>/markings <work>/soundness <work>/looks` | All records, the frozen markings, the soundness results | `looks.json` (the verdict, each look's figures, every parameter), `scores.jsonl` (the scores of each event and of its controls) |
+| 8 | `node series.mjs <batch> <work>/markings <work>/series` | All records, the frozen markings | `replies.jsonl`, `tool-results.jsonl`, `events.jsonl`, `parameters.json`, and the page `series.html` |
+
+Give an annotator the bundle of step 2 and nothing else: the batch and the results of step 1 hold the values. Put the outcome of each run's checklist in `<work>/markings` too, so that the freeze covers it. Steps 7 and 8 refuse to run without a freeze, or when a file of the markings was changed, added or removed after it. Step 7 also refuses a run that is not sound.
+
+A parameter is changed with `--name value` at the end of steps 1, 6, 7 and 8. Change one before the values are opened, never after.
+
+`node --test` in this folder runs the tests, on the synthetic recordings of `testing/synthetic.mjs`: an effect planted at the events, no effect, and too few events.
+
+## An event
+
+One JSON object per line: `run`, `request`, `agent`, `side` (`generated` or `read`), `start` and `end` (the span, without its end), `first_wrong` (a token of the span, or `null`), `type`, `reason`, `annotator`. On the side `generated` a token's number is its `i` in `generated.jsonl`; on the side `read`, its `position` in `prompt.jsonl`. When only the last request of a conversation was replayed, a `read` event names that request.
+
+Two events agree when they are in the same reply or prompt and overlap, one to one. The agreed event is the part both marked. It counts in a look only when both types belong to that look. Its anchor is the earliest first wrong token named, or else its start. Disputed events count in no look, and no control is drawn from them.
+
+## What the procedure left open
+
+Each parameter is written into the output of the script that uses it.
+
+| Choice | Parameter and default |
+|---|---|
+| The upper quantile, linear between neighbours | `quantile` 0.9 |
+| Doubt: entropy at least this | `doubt_entropy` 1 nat |
+| Unlucky draw: not the favourite, with entropy at most this | `unlucky_entropy` 0.5 nats |
+| Low-confidence token: probability below one half | `low_confidence_surprisal` 0.693 nats |
+| Abnormally low surprisal, in the signals: windows whose mean is in the lowest share of the same run, agent and phase | `low_run_window` 64, `low_run_quantile` 0.05 |
+| Windows do not overlap; the last one of a phase may be short | `windows` 16,64,256 |
+| Token class: words, numbers and paths are content; punctuation, whitespace, the tags of a call, and JavaScript keywords inside a call are form | none |
+| Similar place: the shares of the reply before the two tokens differ by at most this | `place_tolerance` 0.15 |
+| A control has the same run, agent, phase and token class (of its last token), lies outside every event and the 64 tokens before it, and overlaps no other control of the same event | `controls` 5 per event, `window_ratio` 0.75 |
+| L1: the upper quantile of the 64 tokens that end with the first wrong one, itself included | `window` 64 |
+| L2: an event is a defect, its lines share its weight; lines without a word or number are left out; controls are every other line of the same call's argument | none |
+| L3: errors are the `read` events of type `bad_call`; the score is the mean, and the upper quantile, of the first tokens of the result, so that short errors compare with long results; controls are every other result of the same run and agent | `window` 64 |
+| L4: a token is followed by an event when the anchor of any event but a recovery is the token itself or one of the next 64; favourites are taken where the entropy is as low; the number of events is the smaller of the unlucky draws and the events inside calls | `unlucky_entropy`, `window` |
+| L5: minus the mean surprisal of the last 64 tokens of the loop | `window` 64 |
+| The area under the curve gives every event the same weight, however many lines or controls it has; the interval is the percentile interval of resampled events, each with its controls. Where events share their controls, both are drawn again: in L2 the files, then the defects and the other lines of each; in L3 the errors and the good results of each run and agent | `bootstrap` 2000 |
+| The permutation test moves each event to a random token of its reply and phase and draws its controls again. L2 moves a defect within its file; L3, where there is no reply to move in, moves the label of error among the results of a run and agent; L4 moves the events and leaves the draws. The p is one-sided, and the two signals of a look share it: each is compared with the better of the two in every shuffle | `permutations` 2000 |
+| The expected direction is higher at the event (lower surprisal in L5). An area of 0.35 or less is marked `opposite_direction`: a lead, not a result | none |
+| The batch has the word of the looks that had 30 events: `visible` when one of them is, `noise` when none is. It is `not enough events` only when no look had 30. The looks that had too few are named beside the word | none |
+| Seed | `seed` 1 |
+| Soundness: rounding allowed; the median difference allowed between a token generated and read again, over tokens of at least 0.1 nats, before the first position whose IDs differ; the share of IDs that may differ; how well entropy must tell free choices from boilerplate | `tolerance` 0.001, `max_median_difference` 0.05, `informative_surprisal` 0.1, `max_ids_differ_share` 0.5, `min_control_auc` 0.8 |
+
+## Limits
+
+- Arguments and tool results are found by the text the Qwen3.5 chat template puts around them (`<parameter=...>`, `<tool_response>`). A result that is not found is counted in `left_out`.
+- L4 compares two shares, so its area is one half plus half their difference: 0.65 asks for a difference of 30 points.
+- The interval is somewhat narrow. On 40 synthetic batches with no effect it excluded one half in 3 to 20 % of them, by look and signal, where 5 % is right; L3 and L5 were the widest of the mark. The permutation test, which must agree for a look to be visible, kept its rate, and no such batch came out visible.
+- The recorder's own checks (step 0, item 1 of the procedure) are not repeated here.
+- The bundle shows a reply as the model wrote it. When LittleWhale repaired it before sending it back, the repaired form is not shown.
