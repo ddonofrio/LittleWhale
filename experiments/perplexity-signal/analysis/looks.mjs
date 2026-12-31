@@ -184,7 +184,7 @@ function windowLook(replies, events, scores, parameters, next) {
 }
 
 /** As many of the list as it has, drawn with replacement. */
-const drawAgain = (list, next) => list.map(() => list[Math.floor(next() * list.length)]);
+export const drawAgain = (list, next) => list.map(() => list[Math.floor(next() * list.length)]);
 
 const eventsAt = (replies, types, at) => replies.flatMap((reply) => reply.events.filter((event) => isOf(event, types)).map((event) => ({ reply, at: at(event) })));
 const upper = (rows, name, q) => quantile(rows.map((row) => row[name]), q);

@@ -16,12 +16,15 @@ A batch is a folder with a `run-1`, `run-2`, ... in the recorder's format. The s
 | 6 | `node signals.mjs <batch> <work>/signals` | All records | `parameters.json`, and per run `tokens`, `windows`, `replies`, `tool-results` and `low-surprisal`, each `.jsonl` |
 | 7 | `node looks.mjs <batch> <work>/markings <work>/soundness <work>/looks` | All records, the frozen markings, the soundness results | `looks.json` (the verdict, each look's figures, every parameter), `scores.jsonl` (the scores of each event and of its controls) |
 | 8 | `node series.mjs <batch> <work>/markings <work>/series` | All records, the frozen markings | `replies.jsonl`, `tool-results.jsonl`, `events.jsonl`, `parameters.json`, and the page `series.html` |
+| 9 | `node whole-runs.mjs <work>/whole-runs <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...]` | The replies and generated tokens, the outcome of each run's checklist | `whole-runs.json` (the sixth look: its verdict, figures, baseline, runs left out, every parameter), `whole-runs.scores.jsonl` (one line per run) |
 
 Give an annotator the bundle of step 2 and nothing else: the batch and the results of step 1 hold the values. Put the outcome of each run's checklist in `<work>/markings` too, so that the freeze covers it. Steps 7 and 8 refuse to run without a freeze, or when a file of the markings was changed, added or removed after it. Step 7 also refuses a run that is not sound.
 
-A parameter is changed with `--name value` at the end of steps 1, 6, 7 and 8. Change one before the values are opened, never after.
+Step 9 needs no marks, freeze, soundness results or replay. In their place it checks the values of the tokens it scores, as step 1 does, and writes the SHA-256 of each outcomes file beside the result. It takes several batches as one, so a run's name may occur in only one of them. An outcomes file has one JSON object per line: `run` (`"run-7"` or `7`), `file` (`false` when the run wrote none), and the items of the checklist, which are all the fields whose value is `"yes"`, `"no"` or `"unknown"`, whatever their names.
 
-`node --test` in this folder runs the tests, on the synthetic recordings of `testing/synthetic.mjs`: an effect planted at the events, no effect, and too few events.
+A parameter is changed with `--name value` at the end of steps 1, 6, 7, 8 and 9. Change one before the values are opened, never after.
+
+`node --test` in this folder runs the tests, on the synthetic recordings of `testing/synthetic.mjs`: an effect planted at the events, no effect, and too few events. Those of the sixth look write small run folders of their own.
 
 ## An event
 
@@ -54,11 +57,16 @@ Each parameter is written into the output of the script that uses it.
 | The expected direction is higher at the event (lower surprisal in L5). An area of 0.35 or less is marked `opposite_direction`: a lead, not a result | none |
 | The direction of a visible signal is the same in at least two of three groups of runs: each run alone in a batch of up to three runs, and otherwise three groups of consecutive runs, as even in size as they can be. `by_group` holds the area of each group, and `by_run` that of each run, for information | none |
 | The batch has the word of the looks that had 30 events: `visible` when one of them is, `noise` when none is. It is `not enough events` only when no look had 30. The looks that had too few are named beside the word | none |
+| L6: a run is an event when an item of its checklist is `no`, and a control when every item is `yes`. The others are counted in `left_out`: `undecided`, `no_file`, `no_outcome` (no line in the outcomes file), `no_call` (no reply that wrote the file, or one without token records), and `impossible_values` (a scored token fails the sanity of the values that step 1 checks) | none |
+| L6: the scores are the upper quantile of the surprisal and of the entropy over all the `tool_call` tokens of the run's last reply with a call that writes `pong.html`: a whole call whose path ends in that name and that gives the file's `content`. An edit is no such call | `quantile` 0.9 |
+| L6: every failed run is compared with every passed one. The interval draws the failed and the passed runs again, each among themselves; the permutation test moves the outcomes among the runs that entered; the groups are made of those runs. The two signals share the p as in the other looks | `bootstrap`, `permutations` |
+| L6: the baseline is the number of those tokens. Its area and interval stand beside the signals, `at_least_as_large_as_the_signals` says whether its area reaches the larger of theirs, and it takes no part in the verdict | none |
 | Seed | `seed` 1 |
 | Soundness: rounding allowed; the median difference allowed between a token generated and read again, over tokens of at least 0.1 nats, before the first token that is not read again as itself; the share of a reply's tokens that may not be; how well entropy must tell free choices from boilerplate | `tolerance` 0.001, `max_median_difference` 0.05, `informative_surprisal` 0.1, `max_ids_differ_share` 0.5, `min_control_auc` 0.8 |
 
 ## Limits
 
+- L6 looks at the call, not at what became of it: a write that the tool refused counts as one, and a game that was edited after its last whole write is scored by that write.
 - Arguments and tool results are found by the text the Qwen3.5 chat template puts around them (`<parameter=...>`, `<tool_response>`). A result that is not found is counted in `left_out`.
 - L4 compares two shares, so its area is one half plus half their difference: 0.65 asks for a difference of 30 points.
 - The interval is somewhat narrow. On 40 synthetic batches with no effect it excluded one half in 3 to 20 % of them, by look and signal, where 5 % is right; L3 and L5 were the widest of the mark. The permutation test, which must agree for a look to be visible, kept its rate, and no such batch came out visible.

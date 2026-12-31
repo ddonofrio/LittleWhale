@@ -9,7 +9,7 @@ How the launcher, the recorder, and the analysis are built and tested. What the 
 - Hide no failure: a check that does not hold, a parser that throws, and a reply that breaks off are all in `meta.json`.
 - LittleWhale does not know the recorder, and neither the recorder nor the launcher imports anything of LittleWhale: the launcher drives it over its HTTP API. Only `chains.e2e.mjs` imports its scripted model server.
 - The launcher loses no run: each is on disk before the next one starts, and nothing it started is left running, however it ends.
-- The analysis carries out a procedure that was fixed before any run existed: the five looks, their signals and controls, and the thresholds of the verdict are not parameters. A detail the procedure left open is a named parameter with a default, written into every output, and changed only before the values are opened.
+- The analysis carries out a procedure that was fixed before any run existed: the five looks, their signals and controls, and the thresholds of the verdict are not parameters. The sixth look was fixed after the pilot, before any value of the batches it reads was opened, and is bound in the same way. A detail the procedure left open is a named parameter with a default, written into every output, and changed only before the values are opened.
 - A statistic is tested against values worked out by hand, and the looks on synthetic recordings with an effect, with none, and with too few events.
 
 ## The recorder's files
