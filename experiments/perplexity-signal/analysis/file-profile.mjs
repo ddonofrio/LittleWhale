@@ -97,9 +97,9 @@ export function profile(batches, parameters = PROFILE) {
   };
 }
 
-await runScript(import.meta.url, "[--task <code>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 2, (...args) => {
-  const { rest, options } = optionsOf(args, ["task"]);
+await runScript(import.meta.url, "[--task <code>] [--leave-out <file>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 2, (...args) => {
+  const { rest, options } = optionsOf(args, ["task", "leave-out"]);
   const { places, parameters } = parametersOf(rest, PROFILE);
-  const { task, batches } = batchesOf(places, options);
-  console.log(JSON.stringify({ task: task.code, batches: batchesRead(batches), parameters, ...profile(batches, parameters) }, null, 2));
+  const { task, batches, about } = batchesOf(places, options);
+  console.log(JSON.stringify({ task: task.code, ...about, batches: batchesRead(batches), parameters, ...profile(batches, parameters) }, null, 2));
 });

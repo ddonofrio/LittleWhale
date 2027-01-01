@@ -71,7 +71,7 @@ PLAYWRIGHT_CORE=<folder of playwright-core> CHROME=<Chrome program> node --test 
 
 The first need no model, no network, and no setup, and take about a minute: the broken queues have to run into their limits. A test that needs a compiler, a language's tool or the thread sanitizer is skipped where it is missing. `npm test` runs neither. A change to a field LWIE returns changes `fake-upstream.mjs` first.
 
-The second are the chains: the launcher with the real LittleWhale and its scripted model server, and with the real LittleWhale and LWIE's own daemon on its test module. They need LittleWhale's Node and setup, and for LWIE a checkout with token scores built by `cargo build --workspace`; without `LWIE_CHECKOUT` those two are skipped. Chain A holds the exact fields LittleWhale sends, so it fails when an update of LittleWhale changes them.
+The second are the chains: the launcher with the real LittleWhale and its scripted model server, and with the real LittleWhale and LWIE's own daemon on its test module. They need LittleWhale's Node and setup, and for LWIE a checkout with token scores built by `cargo build --workspace`; without `LWIE_CHECKOUT` those two are skipped. Chain A holds the exact fields LittleWhale sends, strict tools among them, so it fails when an update of LittleWhale changes them.
 
 The third plays two small games in a headless browser with the outcome script, in about two minutes; without the two variables it tests the script's digest alone.
 

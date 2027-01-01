@@ -5,6 +5,7 @@
 
 import { basename, join, resolve } from "node:path";
 import { VERDICT } from "./looks.mjs";
+import { leaveOut, optionsOf } from "./options.mjs";
 import { callsFromResponse, generatedWithTop, joinTokens, openBatch, parametersOf, runScript, writeJson, writeLines } from "./records.mjs";
 import { SIGNALS, annotate } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
@@ -150,13 +151,14 @@ export function judge(scores, parameters = FIRST_CALL) {
 const figure = ({ auc, interval }) => `${auc.toFixed(3)} [${interval.map((value) => value.toFixed(3)).join(", ")}]`;
 const share = (value) => (value === null ? "none" : value.toFixed(4));
 
-await runScript(import.meta.url, "<output folder> <batch> [<batch> ...] [--parameter value ...]", 2, (...args) => {
-  const { places: [folder, ...paths], parameters } = parametersOf(args, FIRST_CALL);
-  const batches = paths.map((path) => ({ batch: basename(resolve(path)), runs: openBatch(path) }));
+await runScript(import.meta.url, "[--leave-out <file>] <output folder> <batch> [<batch> ...] [--parameter value ...]", 2, (...args) => {
+  const { rest, options } = optionsOf(args, ["leave-out"]);
+  const { places: [folder, ...paths], parameters } = parametersOf(rest, FIRST_CALL);
+  const { batches, about } = leaveOut(paths.map((path) => ({ batch: basename(resolve(path)), runs: openBatch(path) })), options["leave-out"]);
   const scores = scoreRuns(batches, parameters);
   const { looks, draws, names } = judge(scores, parameters);
   // Names and not whole paths, which would tell the user of the computer.
-  writeJson(join(folder, "first-call.json"), { looks, draws, names, batches: batches.map(({ batch, runs }) => ({ batch, runs: runs.length })), thresholds: VERDICT, parameters });
+  writeJson(join(folder, "first-call.json"), { ...about, looks, draws, names, batches: batches.map(({ batch, runs }) => ({ batch, runs: runs.length })), thresholds: VERDICT, parameters });
   writeLines(join(folder, "first-call.scores.jsonl"), scores);
   for (const { look, verdict, events, controls, signals, baseline, left_out: leftOut } of looks) {
     console.log(`${look} ${verdict} (${events} ${SIDES[0]}, ${controls} ${SIDES[1]}): ${Object.entries(signals).map(([name, signal]) => `${name} ${figure(signal)} p=${signal.p.toFixed(4)}`).join("; ")}`);

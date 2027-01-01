@@ -152,6 +152,58 @@ node --test experiments/perplexity-signal/outcomes/*.test.mjs      # no failure;
 
 The check prints a line for each run, such as `run-1001: passed` or `run-1002: failed: output`. It does not load the model and takes seconds for a small program, up to two minutes for an interpreter that hangs, and up to four for a queue that blocks in every case. Give it when no run is being recorded, since one job at a time is the rule of this Mac. `undecided: no-sanitizer` means that Apple's thread sanitizer did not run: `notes.sanitizer` in the line says why **(unverified)**. What the fields mean is in [outcomes/README.md](outcomes/README.md#the-other-tasks).
 
+## 9. From a recorded batch to its figures
+
+Everything after the check can be done away from the Mac. The example is `zib`; `$A` is the folder of the analysis, `$B` the batch, and `$W` a folder for what is written, outside the batch:
+
+```sh
+A=experiments/perplexity-signal/analysis; B=~/perplexity/zib-1; W=~/perplexity/zib-1-work; mkdir -p $W
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task zib --runs 30 --first-run 2001 --no-replay --batch $B
+node experiments/perplexity-signal/outcomes/check-task.mjs $B > $W/outcomes.jsonl
+node $A/blind-bundle.mjs --task zib --outcomes $W/outcomes.jsonl $B $W/to-mark
+```
+
+1. Give each annotator a folder `$W/to-mark/run-N` and nothing else; `HOW-TO-MARK-LINES.md` in it says what to write. Put the answers into `$W/marks`: `run-N.a.json` for each failed run, and for `zib` `run-N.rules.json` for every run. Put the file beside them: `mkdir -p $W/marks && cp $W/to-mark/run-*/run-*.py $W/marks/`, with the ending of the task's file.
+2. Freeze the marks, before any value is looked at. It prints how many lines were marked, and names what is missing:
+
+```sh
+node $A/line-marks.mjs --task zib $W/marks $B $W/outcomes.jsonl
+```
+
+3. The figures. None of them needs the replay:
+
+```sh
+node $A/file-profile.mjs --task zib $B $W/outcomes.jsonl > $W/profile.json
+node $A/rule-lines.mjs $B $W/outcomes.jsonl --marks $W/marks > $W/rule-lines.json
+node $A/fault-line.mjs --task zib --explore $W/fault-line $W/marks $B $W/outcomes.jsonl
+node $A/whole-runs.mjs --task zib $W/whole-runs $B $W/outcomes.jsonl
+```
+
+For a small program give its own code, leave `rule-lines.mjs` out, and mark only when runs fail; `file-profile.mjs` needs no marks. For `bqueue` the compiler and the sanitizer give marks of their own beside the annotators':
+
+```sh
+node $A/fault-line.mjs --task bqueue --machine --explore $W/machine-lines $B $W/outcomes.jsonl
+```
+
+Several batches of one task are given one after another, each with its outcomes. What the figures mean is in [analysis/README.md](analysis/README.md#other-tasks).
+
+## 10. A batch with strict tools
+
+LittleWhale declares its tools strict by itself, and goes on without when LWIE refuses them, so see first whether the batch is what it was meant to be:
+
+```sh
+node $A/strict-runs.mjs --aside planner --write $W/not-strict.json $B
+```
+
+Goes well when `left_out` is empty. A run with `replies with status 400` went on without strict tools from there. Without `--aside planner` no run that reached the planner is strict, since LittleWhale declares none of the planner's tools so. Then give `--leave-out $W/not-strict.json` to each command of step 9 that reads the outcomes, from `line-marks.mjs` on, and to `first-call.mjs`:
+
+```sh
+node $A/whole-runs.mjs --leave-out $W/not-strict.json $W/whole-runs $B $W/outcomes.jsonl
+node $A/first-call.mjs --leave-out $W/not-strict.json $W/first-call $B
+```
+
+Those two lines are for a batch of Pong; `whole-runs.mjs` needs `--task <code>` for another.
+
 ## When a step fails
 
 The reason is the line that starts with `stopped:`, also in `launcher.log` of the batch.

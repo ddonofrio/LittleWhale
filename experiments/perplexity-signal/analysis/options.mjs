@@ -1,7 +1,8 @@
-// What the command lines of the analysis share: their options, and the task of a batch.
+// What the command lines of the analysis share: the task of a batch, and the runs that are left out of a look.
 
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { taskOf } from "../tasks/tasks.mjs";
 import { openBatch, readJson } from "./records.mjs";
 
@@ -31,3 +32,19 @@ export function openTask(folder, code = "pong") {
 
 /** What an output says of its task: nothing for Pong, whose outputs are as they were before there was another task. */
 export const taskAbout = ({ code }) => (code === "pong" ? {} : { task: code });
+
+/**
+ * The batches `{runs}` without the runs that a leave-out file names, and what an output says of it: `{batches, about}`.
+ * A batch keeps the names it lost as `dropped`. Refuses a name that is no run of the batches: the file is then of others.
+ */
+export function leaveOut(batches, file) {
+  if (file === undefined) return { batches, about: {} };
+  const { left_out: names } = readJson(file);
+  if (!Array.isArray(names)) throw new Error(`${file} has no list left_out`);
+  const strange = names.filter((name) => !batches.some(({ runs }) => runs.some((run) => run.name === name)));
+  if (strange.length) throw new Error(`${file} leaves out ${strange.join(", ")}, which is no run of these batches`);
+  return {
+    batches: batches.map((batch) => ({ ...batch, runs: batch.runs.filter(({ name }) => !names.includes(name)), dropped: names.filter((name) => batch.runs.some((run) => run.name === name)) })),
+    about: { leave_out: { file: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs: names } },
+  };
+}

@@ -8,7 +8,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { rulesOf } from "../tasks/tasks.mjs";
 import { checkFreeze, writeFreeze } from "./events.mjs";
-import { openTask, optionsOf } from "./options.mjs";
+import { leaveOut, openTask, optionsOf } from "./options.mjs";
 import { parametersOf, readJson, runScript } from "./records.mjs";
 import { classOf, readOutcomes } from "./whole-runs.mjs";
 
@@ -63,7 +63,8 @@ function readAll(batches, folder) {
   const ruled = ruledOf(batches);
   const files = existsSync(folder) ? readdirSync(folder) : [];
   const names = (runs) => runs.map((run) => run.name);
-  const known = names(failed);
+  // The marks of a run that is left out of a look stay in the folder, and are not read.
+  const known = [...names(failed), ...batches.flatMap(({ dropped = [] }) => dropped)];
   const ofRules = names(ruled).flatMap((name, index) => [`${name}.rules.json`, copyOf(ruled[index])]);
   const stray = files.filter((name) => /^run-\d+\./.test(name) && !known.includes(name.split(".")[0]) && !ofRules.includes(name));
   if (stray.length) throw new Error(`Marks of a run whose game does not fail: ${stray.join(", ")}`);
@@ -117,15 +118,18 @@ export function readLineMarks(batches, folder) {
   return { ...readAll(batches, folder), freeze: frozen };
 }
 
-/** The batches of a command line, each with its outcomes file after it: `{task, batches}`. */
+/**
+ * The batches of a command line, each with its outcomes file after it, without the runs of the leave-out file:
+ * `{task, batches, about}`, where `about` is what an output says of that file.
+ */
 export function batchesOf(pairs, options = {}) {
   if (!pairs.length || pairs.length % 2) throw new Error("Give each batch with its outcomes file after it");
-  const batches = Array.from({ length: pairs.length / 2 }, (_, index) => {
+  const opened = Array.from({ length: pairs.length / 2 }, (_, index) => {
     const [path, file] = pairs.slice(index * 2, index * 2 + 2);
     const { runs, task } = openTask(path, options.task);
     return { path, file, task, runs, outcomes: readOutcomes(file, runs) };
   });
-  return { task: batches[0].task, batches };
+  return { task: opened[0].task, ...leaveOut(opened, options["leave-out"]) };
 }
 
 /** Every run of the batches with its outcome and the class of it: `{batch, run, name, outcome}`. Refuses a run name that occurs twice. */
@@ -142,8 +146,8 @@ export function classedOf(batches) {
 /** What an output says of the batches it read, by names and not whole paths, which would tell the user of the computer. */
 export const batchesRead = (batches) => batches.map(({ path, file, runs }) => ({ batch: basename(resolve(path)), outcomes: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs: runs.length }));
 
-await runScript(import.meta.url, "[--task <code>] <marks folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...]", 3, (...args) => {
-  const { rest, options } = optionsOf(args, ["task"]);
+await runScript(import.meta.url, "[--task <code>] [--leave-out <file>] <marks folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...]", 3, (...args) => {
+  const { rest, options } = optionsOf(args, ["task", "leave-out"]);
   const { places: [folder, ...pairs] } = parametersOf(rest, {});
   console.log(JSON.stringify(freezeLines(batchesOf(pairs, options).batches, folder), null, 2));
 });

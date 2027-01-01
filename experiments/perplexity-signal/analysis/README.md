@@ -23,7 +23,7 @@ The looks were made for Pong. Steps 2, 6, 9, 11 and 12 take `--task <code>` for 
 | 11 | Two annotators mark each failed game, alone, as [`HOW-TO-MARK-LINES.md`](HOW-TO-MARK-LINES.md) says; then `node line-marks.mjs <work>/line-marks <batch> <outcomes.jsonl> [...]` | The marks folder: for each failed game the file as the annotators saw it, `run-N.html`, and their answers, `run-N.a.json` of the first and `run-N.b.json` of the second; the outcomes | `freeze.json` in that folder, and on the screen how many lines each marked and how often the two agree |
 | 12 | `node fault-line.mjs <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl> [...]` | The replies that write the game and their generated tokens, the games as the runs left them, the outcomes, the frozen marks of step 11 | `fault-line.json` (the looks T1 and T2 with the figures beside them, the draws off the favourite, the fifth of the lines with the largest scores, and the lines of all games pooled), `fault-line.scores.jsonl` (one line per failed game: its events, their values and their controls). [`--machine`](#the-lines-of-a-machine) and [`--explore`](#few-programs) are its options |
 
-Two more commands belong to no step and give no verdict. Each prints one JSON object on the screen: [`file-profile.mjs`](#the-doubt-of-a-whole-program) says what the doubt of a whole program looks like, and [`rule-lines.mjs`](#the-lines-of-a-rule) whether the model is less sure where it has to go against habit.
+Three more commands belong to no step and give no verdict. Each prints one JSON object on the screen: [`strict-runs.mjs`](#strict-tools-and-runs-left-out) says which runs had strict tools throughout, [`file-profile.mjs`](#the-doubt-of-a-whole-program) says what the doubt of a whole program looks like, and [`rule-lines.mjs`](#the-lines-of-a-rule) whether the model is less sure where it has to go against habit.
 
 Give an annotator the bundle of step 2 and nothing else: the batch and the results of step 1 hold the values. Put the outcome of each run's checklist in `<work>/markings` too, so that the freeze covers it. Steps 7 and 8 refuse to run without a freeze, or when a file of the markings was changed, added or removed after it. Step 7 also refuses a run that is not sound.
 
@@ -77,7 +77,7 @@ A look needs 20 programs for its word, whatever the task. `--explore` adds what 
 ## The doubt of a whole program
 
 ```sh
-node file-profile.mjs [--task <code>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] > <work>/profile.json
+node file-profile.mjs [--task <code>] [--leave-out <file>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] > <work>/profile.json
 ```
 
 It reads the first whole write of the task's file in each run.
@@ -95,7 +95,7 @@ The tokens of a write are all of them, white space and comments too. `code` has 
 ## The lines of a rule
 
 ```sh
-node rule-lines.mjs [--task zib] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <work>/line-marks > <work>/rule-lines.json
+node rule-lines.mjs [--task zib] [--leave-out <file>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <work>/line-marks > <work>/rule-lines.json
 ```
 
 It needs the rules files of step 11 and their freeze. A rule line is scored in the first whole write that holds it, and compared with its like lines: the controls of T1, with its parameters, of which none decides any rule. A program has the mean area of its rule lines, and a group of programs the mean of its programs, with an interval that draws them again. Below 20 programs `area` is null, and `by_program` has the area of each.
@@ -108,6 +108,25 @@ It needs the rules files of step 11 and their freeze. A rule line is scored in t
 | `entropy`, `surprisal`, `off_favourite` | In each group the area by either signal, and the share of the rule lines and of their like lines that hold a draw off the favourite, each a mean over the programs |
 | `left_out` | The rule lines that enter no area: `in_no_whole_write`, `no_code`, `impossible_values`, `few_controls` |
 | `lines` | A row for each rule and line: its number and text, its largest entropy and surprisal, and of its token of largest entropy the text `drawn`, its `rank` and the text of the `favourite` |
+
+## Strict tools and runs left out
+
+```sh
+node strict-runs.mjs --aside planner --write <work>/not-strict.json <batch>
+node whole-runs.mjs --leave-out <work>/not-strict.json <work>/whole-runs <batch> <outcomes.jsonl>
+```
+
+LittleWhale declares its tools [strict](../../../engine/features/strict-tools/README.md), and goes on without once the server refuses a request with a 400. `strict-runs.mjs` reads from the recording which runs had strict tools from beginning to end: every request that offers tools has `strict: true` on each of them, and no reply of the run is a 400. The request is read as it went out, so the tools that the recorder's own `--strict` declared count too.
+
+**The planner.** LittleWhale never declares the tools of its planner strict, since it asks the planner beside an agent's loop. A run of Mini Coder that reached the planner is therefore not strict by the words above. `--aside planner` sets the planner's requests aside; `aside` counts them. It takes the names that the index `requests.jsonl` has under `agent`, divided by commas.
+
+| Field | Contents |
+|---|---|
+| `runs` | For each run the number of `requests`, of those `offering` tools, of those with every tool `strict`, and of replies `refused` with a 400; `not_strict`, the numbers of the requests that are not; `other_statuses`, every reply that is no 200, and the requests without an answer. Only a 400 keeps a run from being strict |
+| `strict` | The names of the strict runs |
+| `left_out` | The others, each with its reason. A run in which no request offers tools is one of them |
+
+`--write` writes `{"left_out": [names], "reasons": {name: reason}}`. `--leave-out` takes such a file in steps 9, 10, 11 and 12, `file-profile.mjs` and `rule-lines.mjs`: those runs are dropped before anything is counted, and the output names the file, its digest and the runs under `leave_out`. A name that is no run of the batches is refused. The marks folder may hold the marks of a run that is left out, and needs none of it.
 
 ## An event
 

@@ -8,7 +8,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { LOOKS, TOO_FEW, VERDICT, drawAgain, groupsOf, verdictOfLook } from "./looks.mjs";
-import { openTask, optionsOf, taskAbout } from "./options.mjs";
+import { leaveOut, openTask, optionsOf, taskAbout } from "./options.mjs";
 import { callsFromResponse, generatedOf, generatedWithTop, parametersOf, readLines, runScript, writeJson, writeLines } from "./records.mjs";
 import { SIGNALS, annotate, summary } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
@@ -215,21 +215,21 @@ export function judgeRuns(scores, parameters = WHOLE_RUNS) {
 
 const figure = ({ auc, interval }) => `${auc.toFixed(3)} [${interval.map((value) => value.toFixed(3)).join(", ")}]`;
 
-await runScript(import.meta.url, "[--task <code>] <output folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 3, (...args) => {
-  const { rest, options } = optionsOf(args, ["task"]);
+await runScript(import.meta.url, "[--task <code>] [--leave-out <file>] <output folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 3, (...args) => {
+  const { rest, options } = optionsOf(args, ["task", "leave-out"]);
   const { places: [folder, ...pairs], parameters } = parametersOf(rest, WHOLE_RUNS);
   if (!pairs.length || pairs.length % 2) throw new Error("Give each batch with its outcomes file after it");
-  const batches = Array.from({ length: pairs.length / 2 }, (_, index) => {
+  const { batches, about } = leaveOut(Array.from({ length: pairs.length / 2 }, (_, index) => {
     const [path, file] = pairs.slice(index * 2, index * 2 + 2);
     const { runs, task } = openTask(path, options.task);
     // The digest fixes the outcomes that were read, as the freeze does for the markings of the other looks.
     return { batch: basename(resolve(path)), task, file: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs, outcomes: readOutcomes(file, runs) };
-  });
+  }), options["leave-out"]);
   const scores = scoreRuns(batches, parameters);
   const looks = judgeRuns(scores, parameters);
   // Names and not whole paths, which would tell the user of the computer.
   const read = batches.map(({ batch, file, sha256, runs }) => ({ batch, outcomes: file, sha256, runs: runs.length }));
-  writeJson(join(folder, "whole-runs.json"), { ...taskAbout(batches[0].task), looks, batches: read, thresholds: VERDICT, parameters });
+  writeJson(join(folder, "whole-runs.json"), { ...taskAbout(batches[0].task), ...about, looks, batches: read, thresholds: VERDICT, parameters });
   writeLines(join(folder, "whole-runs.scores.jsonl"), scores);
   for (const { look, verdict, events, controls, signals, baseline, left_out: leftOut } of looks) {
     const [failing, others] = WHOLE_RUN_LOOKS[look].sides;

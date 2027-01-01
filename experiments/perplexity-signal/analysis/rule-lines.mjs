@@ -104,13 +104,13 @@ export function judgeRules(programs, codes, parameters = RULE_LINES) {
   };
 }
 
-await runScript(import.meta.url, "[--task <code>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <folder> [--parameter value ...]", 4, (...args) => {
-  const { rest, options: { marks: folder, task: code = "zib", ...options } } = optionsOf(args, ["task", "marks"]);
+await runScript(import.meta.url, "[--task <code>] [--leave-out <file>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <folder> [--parameter value ...]", 4, (...args) => {
+  const { rest, options: { marks: folder, task: code = "zib", ...options } } = optionsOf(args, ["task", "leave-out", "marks"]);
   const { places, parameters } = parametersOf(rest, RULE_LINES);
   const codes = rulesOf(code);
   if (!codes.length) throw new Error(`The task ${code} has no rules to mark`);
   if (!folder) throw new Error("Give the marks with --marks <folder>");
-  const { batches } = batchesOf(places, { ...options, task: code });
+  const { batches, about } = batchesOf(places, { ...options, task: code });
   const { rules, freeze } = readLineMarks(batches, folder);
-  console.log(JSON.stringify({ task: code, batches: batchesRead(batches), freeze, parameters, ...judgeRules(scorePrograms(batches, rules, parameters), codes, parameters) }, null, 2));
+  console.log(JSON.stringify({ task: code, ...about, batches: batchesRead(batches), freeze, parameters, ...judgeRules(scorePrograms(batches, rules, parameters), codes, parameters) }, null, 2));
 });

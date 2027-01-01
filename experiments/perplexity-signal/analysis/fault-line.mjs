@@ -319,17 +319,17 @@ export function explore({ games }, { top_fifth: topFifth, looks: [T1] }, paramet
 const number = (value) => value.toFixed(3);
 const figure = ({ auc, interval }) => `${number(auc)} [${interval.map(number).join(", ")}]`;
 
-const USAGE = "[--task <code>] [--explore] <output folder> (<marks folder> | --machine) <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]";
+const USAGE = "[--task <code>] [--leave-out <file>] [--explore] <output folder> (<marks folder> | --machine) <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]";
 await runScript(import.meta.url, USAGE, 4, (...args) => {
-  const { rest, options } = optionsOf(args, ["task"], ["machine", "explore"]);
+  const { rest, options } = optionsOf(args, ["task", "leave-out"], ["machine", "explore"]);
   const { places: [folder, ...places], parameters } = parametersOf(rest, FAULT_LINE);
-  const { task, batches } = batchesOf(options.machine ? places : places.slice(1), options);
+  const { task, batches, about } = batchesOf(options.machine ? places : places.slice(1), options);
   // The outcomes file, whose digest is written below, holds the machine's lines: there is no folder to freeze.
   const { marks, freeze } = options.machine ? { marks: machineMarks(batches), freeze: null } : readLineMarks(batches, places[0]);
   const scores = scoreGames(batches, marks, parameters);
   const result = judge(scores, parameters);
   const explored = options.explore ? explore(scores, result, parameters) : null;
-  const more = { ...taskAbout(task), ...(options.machine ? { marked_by: "machine_lines" } : {}) };
+  const more = { ...taskAbout(task), ...about, ...(options.machine ? { marked_by: "machine_lines" } : {}) };
   writeJson(join(folder, "fault-line.json"), { ...more, ...result, ...(explored ? { explore: explored } : {}), marks: countsOf(marks), freeze, batches: batchesRead(batches), passed_games: scores.passed.length, thresholds: { ...VERDICT, events: parameters.least_games }, parameters });
   writeLines(join(folder, "fault-line.scores.jsonl"), scores.games);
   for (const { look, verdict, games, events, signals, beside, left_out: leftOut } of result.looks) {
