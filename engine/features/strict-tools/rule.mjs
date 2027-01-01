@@ -53,9 +53,20 @@ export function isBadRequest(failure = {}) {
 
 /**
  * What a route and model is known to take: nothing yet (`null`, so its tools are strict), a try without strict
- * that one session is making for one step (`trying`), or no strict tools (`off`).
+ * that one session is making for one step (`trying`), or no strict tools (`off`). A request made beside an agent's loop
+ * is a session of its own here, named by `sideSession`, with one step.
  * @typedef {null | { state: "trying", session: string, at: string } | { state: "off" }} Learned
  */
+
+/**
+ * The name a request made beside an agent's loop (runtime/side-request.mjs) has in `Learned`, apart from that of the
+ * agent's session, whose requests are judged on their own.
+ * @param {string} id  the side request's id
+ * @returns {string}
+ */
+export function sideSession(id) {
+  return `side:${id}`;
+}
 
 /**
  * Whether the next request to a model declares its tools strict.
@@ -92,4 +103,15 @@ export function afterFailure(learned, { session, at, strict, badRequest }) {
 export function afterAnswer(learned, session) {
   if (learned?.state === "trying" && learned.session === session) return { learned: { state: "off" }, refused: true };
   return { learned: learned ?? null, refused: false };
+}
+
+/**
+ * What the end of a side request that got no answer does to what is known of its model: nobody will send its try
+ * again, so the try taught nothing.
+ * @param {Learned} learned
+ * @param {string} session  the side request, as `sideSession` names it
+ * @returns {Learned}
+ */
+export function afterGivenUp(learned, session) {
+  return learned?.state === "trying" && learned.session === session ? null : (learned ?? null);
 }

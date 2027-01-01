@@ -67,6 +67,16 @@ test("a failure no listener takes reaches who asks, and a listener may give anot
   assert.deepEqual((await open([failed(AWAY)], () => ({ kind: "fail", failure: offline })).ask()).finish.failure, offline);
 });
 
+test("a failure tells the listeners the tools its request offered, and none when it offered none", async () => {
+  const tools = [{ name: "let_through" }];
+  const offered = open([failed(AWAY)]);
+  await offered.ask({ request: { ...REQUEST, tools } });
+  assert.deepEqual(offered.named(SIDE_ERROR).map((payload) => payload.tools), [tools]);
+  const none = open([failed(AWAY)]);
+  await none.ask();
+  assert.deepEqual(none.named(SIDE_ERROR).map((payload) => payload.tools), [[]]);
+});
+
 test("a prompt too long goes back to who asks without asking the listeners", async () => {
   const side = open([failed({ code: "CONTEXT_WINDOW_EXCEEDED", status: 400, message: "too long" })], () => ({ kind: "retry" }));
   assert.equal((await side.ask()).finish.failure.code, "CONTEXT_WINDOW_EXCEEDED");

@@ -20,9 +20,10 @@ import { importDsh } from "./dsh.mjs";
  */
 
 /**
- * The waterfall event of a failed attempt: `({ asker, provider, model, failure, wroteOutput, signal }, next)`. A
- * listener answers `{ kind: "retry" }` to have the request sent again, `{ kind: "fail", failure }` to end it with
- * another failure, or `next()` to leave it to the others; undefined leaves the failure to whoever asked.
+ * The waterfall event of a failed attempt: `({ asker, provider, model, tools, failure, wroteOutput, signal }, next)`.
+ * `tools` are those the request offered, none as an empty list. A listener answers `{ kind: "retry" }` to have the
+ * request sent again, `{ kind: "fail", failure }` to end it with another failure, or `next()` to leave it to the
+ * others; undefined leaves the failure to whoever asked.
  */
 export const SIDE_ERROR = "littlewhale/side-request-error";
 
@@ -111,7 +112,7 @@ export function sideAsker(ctx, newAssembler) {
         }
         if (attempt?.signal.aborted) return { finish, blocks: [], usage, expired: true };
         if (isOverflow(finish.failure)) return { finish, blocks: [], usage, expired: false };
-        const action = await waited({ asker, provider: request.provider, model: request.model, failure: finish.failure, wroteOutput, signal });
+        const action = await waited({ asker, provider: request.provider, model: request.model, tools: request.tools ?? [], failure: finish.failure, wroteOutput, signal });
         signal.throwIfAborted();
         if (action?.kind !== "retry") return { finish: { kind: "error", failure: action?.failure ?? finish.failure }, blocks: [], usage, expired: false };
       }

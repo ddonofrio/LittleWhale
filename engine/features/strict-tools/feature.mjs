@@ -31,6 +31,9 @@ export default {
     { id: "refusal-learned", text: "Under adaptive, a 400 to a request with strict tools is followed at once by the same request without strict; when that one is answered, later requests to the model are not strict, the session records it, and the user reads a notice.", on: "scripted" },
     { id: "other-refusal-stays-strict", text: "When the request without strict is refused with a 400 too, the failure goes on to the other features and the model's next request is strict again.", on: "scripted" },
     { id: "always-not-sent-again", text: "Under always, a 400 to a request with strict tools is not followed by a request without strict: the failure goes on to the other features, and the next request is strict.", on: "scripted" },
+    { id: "side-declared-strict", text: "Under adaptive and always, a request made beside an agent's loop that offers tools, such as a planner's, declares them strict as the loop's requests do.", on: "scripted" },
+    { id: "side-refusal-learned", text: "Under adaptive, a 400 to a strict request made beside an agent's loop is followed by the same request without strict, once; when that one is answered, no later request to the model is strict, whoever makes it, the session records it, and the user reads a notice.", on: "scripted" },
+    { id: "side-failure-stays-strict", text: "When a request made beside an agent's loop fails without strict too, the failure goes on to the other features and the model's next request is strict again.", on: "scripted" },
     { id: "off-not-declared", text: "With the option off, no tool is declared strict.", on: "scripted" },
   ],
   /**
