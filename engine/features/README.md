@@ -43,6 +43,7 @@ The list below is written by `npm run docs` from what each feature declares (its
 | Folder | Feature | What it does |
 |---|---|---|
 | [`tool-aliases/`](tool-aliases/README.md) | Tool aliases | Tools under the name and parameters a model calls them by, each running another tool of the agent. |
+| [`strict-tools/`](strict-tools/README.md) | Strict tools | Declaring tools strict, so a server that holds a model to its strict tools lets it call only the tools it is offered. |
 | [`text-tool-calls/`](text-tool-calls/README.md) | Tool calls written as text | Tool calls a model writes in its text, in any of the dialects small models use, run as real tool calls. |
 | [`tool-call-repair/`](tool-call-repair/README.md) | Tool call repair | Tool names the model got slightly wrong, broken arguments, arguments cut off by the output limit, and missing call ids. |
 | [`output-sanitizer/`](output-sanitizer/README.md) | Output sanitizer | Rules that clean what a model writes before it is read: its text, a tool call's name, or its arguments. |
