@@ -7,6 +7,7 @@ An experiment: while an agent works, does the model's own uncertainty about each
 | `launcher/` | The one command that starts everything, has Mini Coder do the task, and keeps what it did, described [below](#launching). Go there to run the experiment. |
 | `recorder/` | The recording proxy and the replay of a recorded run, described [below](#recording). The launcher uses both; go there to record something else. |
 | [`analysis/`](analysis/README.md) | What reads the recordings. Go there once a run is recorded. |
+| [`outcomes/`](outcomes/README.md) | The script that plays each run's game in a headless browser and answers the checklist. Go there to decide what became of a run. |
 
 On the Apple machine, follow [RUNBOOK.md](RUNBOOK.md): the commands in order, what each prints, and what to do when one fails.
 
