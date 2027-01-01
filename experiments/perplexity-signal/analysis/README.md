@@ -23,6 +23,8 @@ The looks were made for Pong. Steps 2, 6, 9, 11 and 12 take `--task <code>` for 
 | 11 | Two annotators mark each failed game, alone, as [`HOW-TO-MARK-LINES.md`](HOW-TO-MARK-LINES.md) says; then `node line-marks.mjs <work>/line-marks <batch> <outcomes.jsonl> [...]` | The marks folder: for each failed game the file as the annotators saw it, `run-N.html`, and their answers, `run-N.a.json` of the first and `run-N.b.json` of the second; the outcomes | `freeze.json` in that folder, and on the screen how many lines each marked and how often the two agree |
 | 12 | `node fault-line.mjs <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl> [...]` | The replies that write the game and their generated tokens, the games as the runs left them, the outcomes, the frozen marks of step 11 | `fault-line.json` (the looks T1 and T2 with the figures beside them, the draws off the favourite, the fifth of the lines with the largest scores, and the lines of all games pooled), `fault-line.scores.jsonl` (one line per failed game: its events, their values and their controls). [`--machine`](#the-lines-of-a-machine) and [`--explore`](#few-programs) are its options |
 
+Two more commands belong to no step and give no verdict. Each prints one JSON object on the screen: [`file-profile.mjs`](#the-doubt-of-a-whole-program) says what the doubt of a whole program looks like, and [`rule-lines.mjs`](#the-lines-of-a-rule) whether the model is less sure where it has to go against habit.
+
 Give an annotator the bundle of step 2 and nothing else: the batch and the results of step 1 hold the values. Put the outcome of each run's checklist in `<work>/markings` too, so that the freeze covers it. Steps 7 and 8 refuse to run without a freeze, or when a file of the markings was changed, added or removed after it. Step 7 also refuses a run that is not sound.
 
 Steps 9 and 10 need no marks, freeze, soundness results or replay. In their place each checks the values of the tokens it scores, as step 1 does, and takes several batches as one, so a run's name may occur in only one of them. Step 9 writes the SHA-256 of each outcomes file beside the result; step 10 needs no outcomes, since the request itself says on which side a run is. Steps 11 and 12 take the same pairs as step 9. An annotator of step 11 gets the file, the items that failed, and the instructions, and nothing else; the file goes into the marks folder, so that the freeze covers what was marked. Step 12 refuses marks without a freeze, or changed after it. An outcomes file has one JSON object per line: `run` (`"run-7"` or `7`), `file` (`false` when the run wrote none), and the items of the checklist, which are all the fields whose value is `"yes"`, `"no"` or `"unknown"`, whatever their names.
@@ -71,6 +73,41 @@ A look needs 20 programs for its word, whatever the task. `--explore` adds what 
 | `share_of_lines` | The mean share of a program's code lines that its fifth holds, which is rounded up |
 | `top_fifth` | By signal, `hits`: the programs with an event in that fifth; `by_chance`: `share_of_lines` times the programs, which is right when each has one event. With more, as `--machine` gives, chance alone hits more often: compare with the `by_chance` of `top_fifth` outside `explore`, which counts them |
 | `T1` | The area of each program, as `by_program`, and the mean with its interval, which is null below 20 programs |
+
+## The doubt of a whole program
+
+```sh
+node file-profile.mjs [--task <code>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] > <work>/profile.json
+```
+
+It reads the first whole write of the task's file in each run.
+
+| Field | Contents |
+|---|---|
+| `runs_with_a_write`, `runs_with_several_writes` | How many runs wrote the file whole, and more than once |
+| `runs_with_impossible_values` | The runs whose write holds a value that cannot be, by the check of step 1. They are in `runs` and not in `summary` |
+| `runs` | One object per run: the class of its outcome, its `writes`, and of the first one the `tokens`, `lines`, `code_lines`; of entropy and of surprisal the `mean`, `median`, `upper_tenth` and `largest`; `off_favourite`, the share of the tokens of a rank above 1; the same over `code` and `by_class`; and `largest`, the five tokens of largest entropy |
+| `summary` | For all runs, and for the passed, failed and undecided ones apart: the median over the runs, the smallest and the largest of each of those figures, over the runs that have it; `pooled_by_class`, the mean entropy of all tokens of a class together, and the share of the runs' five largest tokens that are of the class |
+| `whole` | Failed against passed runs by the scores of L6, so of the **last** whole write. The area and its interval are those of `whole-runs.mjs`; `area` is null below 20 runs in all or 5 on a side |
+
+The tokens of a write are all of them, white space and comments too. `code` has those that the looks at lines score: on lines of code, without white space and without the comment at the end. The classes are those of step 12, and two more: `string`, for a token whose first visible character lies inside a string literal, its marks included, and `other`, for white space and for a path outside a string. The words of a comment count as `names`.
+
+## The lines of a rule
+
+```sh
+node rule-lines.mjs [--task zib] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <work>/line-marks > <work>/rule-lines.json
+```
+
+It needs the rules files of step 11 and their freeze. A rule line is scored in the first whole write that holds it, and compared with its like lines: the controls of T1, with its parameters, of which none decides any rule. A program has the mean area of its rule lines, and a group of programs the mean of its programs, with an interval that draws them again. Below 20 programs `area` is null, and `by_program` has the area of each.
+
+| Field | Contents |
+|---|---|
+| `all`, `passed`, `failed` | The programs, by the lines of every rule. A line that decides two rules counts once |
+| `rules.R1` to `rules.R6` | The programs, by the lines of that rule alone; the lines of the others are neither events nor controls. `all`, and apart `broken` and `followed` |
+| `rules.R1.not_known` | The programs for which the outcome does not say whether they break the rule: undecided ones, and those that fail with `base`, where the check names no rule. A program that fails with `mixed` alone follows each rule alone |
+| `entropy`, `surprisal`, `off_favourite` | In each group the area by either signal, and the share of the rule lines and of their like lines that hold a draw off the favourite, each a mean over the programs |
+| `left_out` | The rule lines that enter no area: `in_no_whole_write`, `no_code`, `impossible_values`, `few_controls` |
+| `lines` | A row for each rule and line: its number and text, its largest entropy and surprisal, and of its token of largest entropy the text `drawn`, its `rank` and the text of the `favourite` |
 
 ## An event
 
@@ -133,6 +170,8 @@ Each parameter is written into the output of the script that uses it.
 | Soundness: rounding allowed; the median difference allowed between a token generated and read again, over tokens of at least 0.1 nats, before the first token that is not read again as itself; the share of a reply's tokens that may not be; how well entropy must tell free choices from boilerplate | `tolerance` 0.001, `max_median_difference` 0.05, `informative_surprisal` 0.1, `max_ids_differ_share` 0.5, `min_control_auc` 0.8 |
 
 ## Limits
+
+- The class `string` is found by a small scanner, not by a parser: a regular expression of JavaScript or a here-document of Bash that holds a quote can mislead it.
 
 - A docstring of Python counts as code, and a statement of C, C++ or Rust that begins with `*`, such as `*slot = value;`, counts as a comment line and is not scored.
 - The kinds of a line are told by patterns on one line, not by a parser: a statement over several lines has the kind of each of its lines.

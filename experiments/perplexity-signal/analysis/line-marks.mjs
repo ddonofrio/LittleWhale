@@ -128,6 +128,17 @@ export function batchesOf(pairs, options = {}) {
   return { task: batches[0].task, batches };
 }
 
+/** Every run of the batches with its outcome and the class of it: `{batch, run, name, outcome}`. Refuses a run name that occurs twice. */
+export function classedOf(batches) {
+  const seen = new Set();
+  return batches.flatMap(({ path, runs, outcomes }) => runs.map((run) => {
+    if (seen.has(run.name)) throw new Error(`${run.name} is in two batches: run names must be unique`);
+    seen.add(run.name);
+    const outcome = outcomes.get(run.name);
+    return { batch: basename(resolve(path)), run, name: classOf(outcome), outcome };
+  }));
+}
+
 /** What an output says of the batches it read, by names and not whole paths, which would tell the user of the computer. */
 export const batchesRead = (batches) => batches.map(({ path, file, runs }) => ({ batch: basename(resolve(path)), outcomes: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs: runs.length }));
 

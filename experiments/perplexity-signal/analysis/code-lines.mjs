@@ -1,7 +1,7 @@
 // The lines of a task's file as the model wrote them: which are code, of what kind, how alike two are, and the largest
 // values among the tokens of each. Used by the looks at the lines of a program.
 
-import { languageOf, scriptsIn } from "./languages.mjs";
+import { languageOf, scriptsIn, stringsIn } from "./languages.mjs";
 import { joinTokens, generatedWithTop } from "./records.mjs";
 import { classesOf } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
@@ -126,6 +126,24 @@ export function writesOf(run) {
       }),
     };
   });
+}
+
+/**
+ * Every token of the first whole write of a run, white space and comments with the rest: `{writes, request, lines,
+ * tokens}`, where `writes` counts the whole writes and a token has its `line`, from 0. Null for a run without one. A token
+ * that begins inside a string literal has the class `string`.
+ */
+export function firstWriteOf(run) {
+  const { language } = run.task;
+  const writes = contentsOf(run);
+  if (!writes.length) return null;
+  const [write] = writes;
+  const strings = stringsIn(write.text.slice(write.from, write.to), language);
+  const quoted = (at) => strings.some(([from, to]) => at - write.from >= from && at - write.from < to);
+  return {
+    writes: writes.length, request: write.request, lines: linesOfText(write.content, language),
+    tokens: placedIn(write, language).map((token) => (said(token).trim() && quoted(token.at) ? { ...token, class: "string" } : token)),
+  };
 }
 
 /** The longest run of characters that two texts share, the earliest in the first and then in the second. */
