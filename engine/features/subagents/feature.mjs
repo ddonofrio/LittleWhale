@@ -140,6 +140,7 @@ export default {
     { id: "continue-with-prompt-only", text: "A continuation reads only task_id and prompt: whatever agent it names, or none, it continues the subagent named and launches no other.", on: "scripted" },
     { id: "label-from-prompt", text: "A launch without description, or with a blank one, runs, and its label is the first words of its prompt.", on: "scripted" },
     { id: "agent-shown-required", text: "The launch tool's declaration marks prompt and agent required, and description not.", on: "scripted" },
+    { id: "agent-shown-closed", text: "The launch tool's declaration closes agent to the codes of the agents the caller may launch, in the order its description lists them; a call is not checked against them, so an agent's id still launches it.", on: "scripted" },
     { id: "agent-left-out", text: "A launch without agent, or with a blank one, though the declaration marks it required, goes to the one agent the caller may launch; where it may launch several, it is refused with INVALID_ARGS and a text that names them, and no session starts.", on: "scripted" },
     { id: "empty-optional-is-absent", text: "A task_id, name, or model sent empty or blank is read as left out: the call launches a new subagent, named and run on its agent's model as if it had been omitted.", on: "scripted" },
     { id: "unknown-task-refused", text: "A task_id that names no subagent the caller launched, such as none, is refused with UNKNOWN_TASK, and nothing is launched.", on: "scripted" },

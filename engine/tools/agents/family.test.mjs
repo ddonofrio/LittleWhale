@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import family, { harnessModels, optionRefusal } from "./family.mjs";
-import { agentOfLaunch, declaredRequired, inBackground, labelOfLaunch, leftOutAllowed, SHOWN_REQUIRED, subagentParameters, withoutBlanks } from "./plugin.mjs";
+import { agentOfLaunch, declaredEnum, declaredRequired, inBackground, labelOfLaunch, leftOutAllowed, SHOWN_REQUIRED, subagentParameters, withoutBlanks } from "./plugin.mjs";
 import { descriptionOf, LIBRARY, libraryTool, parametersOf, replaceAppendix, withEfforts, withModels, withoutLaunchLimit } from "./texts.mjs";
 import { problemsOfFamily } from "../../definition/options.mjs";
 
@@ -125,6 +125,16 @@ test("the launch tool's declaration marks agent required, while a call's argumen
   assert.deepEqual(declared.parameters.properties, definition.parameters.properties);
   assert.equal(declared.execute, execute);
   assert.deepEqual(definition.parameters.required, ["prompt"]);
+});
+
+test("the launch tool's declaration closes agent to the codes the caller may launch, in their order, while a call's arguments are checked without that", () => {
+  const execute = async () => "";
+  const definition = { name: "subagent", parameters: { type: "object", properties: { prompt: { type: "string" }, agent: { type: "string", description: "Which" } }, required: ["prompt"] }, execute };
+  const declared = declaredEnum(definition, "agent", ["scout", "builder"]);
+  assert.deepEqual(declared.parameters, { type: "object", properties: { prompt: { type: "string" }, agent: { type: "string", description: "Which", enum: ["scout", "builder"] } }, required: ["prompt"] });
+  assert.equal(declared.execute, execute);
+  assert.equal(definition.parameters.properties.agent.enum, undefined, "the schema the call is checked against stays as it was");
+  assert.equal(declaredEnum(definition, "agent", []), definition, "a schema's enum is never empty");
 });
 
 test("a launch's label is its description, or the first words of its prompt when it gives none", () => {

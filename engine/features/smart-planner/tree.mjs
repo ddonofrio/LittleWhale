@@ -65,6 +65,17 @@ export const returnedTasks = (node) => (node?.pending ?? []).filter((item) => it
 /** What the agent itself left for its parent since the last delivery. */
 export const leftItems = (node) => (node?.pending ?? []).filter((item) => item.title === undefined);
 
+/** A text as it is compared with another: without its case, and its whitespace joined. */
+const plain = (text) => text.replace(/\s+/g, " ").trim().toLowerCase();
+
+/**
+ * What the agent left since its last delivery that says the same as a text, but for case and spacing, or null.
+ * @param {PlanNode | null} node
+ * @param {string} text
+ * @returns {{ id: number, text: string } | null}
+ */
+export const leftAlready = (node, text) => leftItems(node).find((item) => plain(item.text) === plain(text)) ?? null;
+
 /**
  * The open tasks an agent has beyond a number: it keeps the first ones, and the one it is on wherever that stands.
  * @param {PlanNode} node

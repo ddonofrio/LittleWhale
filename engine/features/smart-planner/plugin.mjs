@@ -29,7 +29,7 @@ import { answerJudged, asksIn, gateOf, minutesOf, nextLook, oneLine, plannerStar
 import {
   askText, compactedText, currentText, cutText, firmText, helpText, leftText, orientationText, reasonText, refusedText, reviewLine, sentBackText, SOURCE, splitText, taskLine, taskOf, TOOL_ANSWERS, withLeft,
 } from "./texts.mjs";
-import { applyOp, currentTask, emptyTree, isPlanned, openTasks, todosOf } from "./tree.mjs";
+import { applyOp, currentTask, emptyTree, isPlanned, leftAlready, openTasks, todosOf } from "./tree.mjs";
 
 /** Cordis plugin name. */
 export const name = "littlewhale-smart-planner";
@@ -804,9 +804,12 @@ export async function apply(ctx, config) {
       task_cancel_request: (agent, { reason }, signal) => request(agent, "cancel", { reason }, signal),
       task_change_request: (agent, { change: wanted, reason }, signal) => request(agent, "change", { change: wanted, reason }, signal),
       async leave_pending(agent, { item, blocks_task: blocks }) {
+        const task = taskNow(agent);
+        // Left again, it is kept once; a task that it blocks ends all the same, under the item as it was first left.
+        const left = leftAlready(nodeOf(agent), item);
+        if (left) return blocks && task ? end(agent, "blocked", left.text, "Left") : TOOL_ANSWERS.alreadyLeft(nodeOf(agent), task);
         const node = change(agent, [{ op: "leave", text: item }]);
         note(agent, { kind: "left", item, blocks, text: `${node.name} leaves for ${node.parent === null ? "the user" : "its parent"}: ${item}` });
-        const task = taskNow(agent);
         return blocks && task ? end(agent, "blocked", item, "Left") : TOOL_ANSWERS.noted(node, task);
       },
     },

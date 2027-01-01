@@ -33,6 +33,9 @@ const TOOLSETS = {
 /** The tools whose parameters each call supplies: structured_output's are the schema its caller asked for. */
 const SUPPLIED_PARAMETERS = ["structured_output"];
 
+/** The parameters each run closes to its own values, by tool: subagent's `agent` to the agents the caller may launch. */
+const CLOSED_PARAMETERS = { subagent: ["agent"] };
+
 /** The services a tool may need, each on the scripted model. */
 const SERVICES = { embeddings: {}, image: {}, video: {}, speech: {}, transcription: {} };
 
@@ -137,7 +140,7 @@ test("every tool a model received is as the library shows it", (t) => {
   for (const id of TOOLS.filter((tool) => !TOOLSETS[tool])) {
     const received = seen.tools.get(id);
     if (received) {
-      found.push(...differences(id, received, library.get(id), { parameters: !SUPPLIED_PARAMETERS.includes(id) }));
+      found.push(...differences(id, received, library.get(id), { parameters: !SUPPLIED_PARAMETERS.includes(id), closed: CLOSED_PARAMETERS[id] }));
       continue;
     }
     // A tool no harness offered: only a program a family looks for itself may be missing from this machine.

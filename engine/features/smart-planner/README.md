@@ -64,7 +64,7 @@ Judging an answer starts the planner. With no plan yet it compares the answer wi
 What still works without a planner:
 
 - **The task tools are offered from the first request**, as the tools of a request never change in a turn. With no task, `task_done` says that there is nothing to report and to write the answer when the work is done, and the two requests say that how the work is done is the agent's to decide.
-- **`leave_pending`** keeps the item, and whoever gave the work reads it with the answer. With `blocks_task` there is no task to end, so the agent is told to go on.
+- **`leave_pending`** keeps the item, and whoever gave the work reads it with the answer. With `blocks_task` there is no task to end, so the agent is told to go on. With or without a planner, what the agent leaves again before its answer is delivered, the same but for case and spacing, is kept once: the answer says that it is left already and to go on with the other tools, and a task that it blocks still ends.
 - **The plan tree** has the agent, under the task its parent's planner had that one on, and says when it delivered. So the parent's planner sees it under that task. The log has a `delivery` record with `how: "as-is"` when its answer was not judged and it ran a tool or left something.
 
 ### When it looks again
