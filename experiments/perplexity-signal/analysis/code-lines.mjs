@@ -13,7 +13,7 @@ export const kindOf = (text, language) => languageOf(language).kinds.find(([, pa
 /** A `#` begins a comment at the start of a line or after white space, so that `$#`, `${#x}` and `"#fff"` begin none. */
 const HASH = /(?:^|[ \t])#/;
 /** The text of a line that is compared with another's: without the comment at its end, white space as one space. */
-const likeOf = (text, tail) => text.split(tail === "#" ? HASH : tail)[0].replace(/\s+/g, " ").trim();
+export const likeOf = (text, tail) => text.split(tail === "#" ? HASH : tail)[0].replace(/\s+/g, " ").trim();
 
 /** Whether a place lies in one of some places `[from, to]`. */
 const within = (places, at) => places.some(([from, to]) => at >= from && at < to);
@@ -58,8 +58,8 @@ export const CLASSES = ["names", "numbers", "keywords", "punctuation"];
 const classNamed = (name, text, { keywords }) => ({ word: "names", number: "numbers", syntax: keywords.has(text.trim()) ? "keywords" : "punctuation" })[name] ?? null;
 
 /** The largest entropy and surprisal of some tokens. */
-const largest = (tokens) => ({ entropy: Math.max(...tokens.map(({ entropy }) => entropy)), surprisal: Math.max(...tokens.map(({ logprob }) => -logprob)) });
-const said = ({ bytes = [] }) => Buffer.from(bytes).toString();
+export const largest = (tokens) => ({ entropy: Math.max(...tokens.map(({ entropy }) => entropy)), surprisal: Math.max(...tokens.map(({ logprob }) => -logprob)) });
+export const said = ({ bytes = [] }) => Buffer.from(bytes).toString();
 /** What an output shows of a token: its text, its values, and the text of the model's favourite in its place. */
 export const shown = (token) => ({ text: said(token), entropy: token.entropy, surprisal: -token.logprob || 0, rank: token.rank, favourite: token.top?.length ? said(token.top[0]) : null });
 
@@ -68,7 +68,7 @@ export const shown = (token) => ({ text: said(token), entropy: token.entropy, su
  * one character for each byte of the joined tokens, so that a place in it is a place in the bytes, and the file is what
  * it holds between `from` and `to`.
  */
-const contentsOf = (run) => run.requests.filter((request) => writesTheGame(request, run)).flatMap((request) => {
+export const contentsOf = (run) => run.requests.filter((request) => writesTheGame(request, run)).flatMap((request) => {
   const tokens = generatedWithTop(request).filter(({ phase }) => phase === "tool_call");
   if (!tokens.length) return [];
   const { bytes, starts } = joinTokens(tokens);
@@ -81,7 +81,7 @@ const contentsOf = (run) => run.requests.filter((request) => writesTheGame(reque
  * the line of its first visible character. One without is not scored, and nor are those of a line from the token that
  * completes the mark of a comment on.
  */
-function placedIn({ text, from, to, tokens, starts }, language) {
+export function placedIn({ text, from, to, tokens, starts }, language) {
   const known = languageOf(language);
   const classes = classesOf(tokens, language);
   const written = [];
@@ -107,6 +107,11 @@ function placedIn({ text, from, to, tokens, starts }, language) {
   });
 }
 
+/** The token of largest entropy, the first of several. */
+export const peakOf = (tokens) => tokens.reduce((best, token) => (token.entropy > best.entropy ? token : best));
+/** The figures that `of` gives for the tokens of each class that some tokens have. */
+export const byClass = (tokens, of) => Object.fromEntries(CLASSES.filter((name) => tokens.some((token) => token.class === name)).map((name) => [name, of(tokens.filter((token) => token.class === name))]));
+
 /**
  * The whole writes of the task's file in a run, in order: `{request, lines}`, each line with the figures of its scored
  * tokens, all of them and by class, its place as a share of the lines, and its token of largest entropy as `peak`.
@@ -123,9 +128,9 @@ export function writesOf(run) {
         const scored = own[index];
         return {
           ...one, place: one.number / lines.length, tokens: scored.length, ...largest(scored),
-          classes: Object.fromEntries(CLASSES.filter((name) => scored.some((token) => token.class === name)).map((name) => [name, largest(scored.filter((token) => token.class === name))])),
+          classes: byClass(scored, largest),
           off_favourite: scored.some(({ rank }) => rank > 1), impossible: scored.some((token) => checkGenerated(token).length > 0),
-          peak: scored.length ? shown(scored.reduce((best, token) => (token.entropy > best.entropy ? token : best))) : null,
+          peak: scored.length ? shown(peakOf(scored)) : null,
         };
       }),
     };

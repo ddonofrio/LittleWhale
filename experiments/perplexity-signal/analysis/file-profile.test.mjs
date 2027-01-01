@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -140,4 +140,15 @@ test("the figures of a game of Pong that were there before free text was told ap
   // The comments inside the script alone; the address ends the scored part of its line and is no comment.
   assert.deepEqual([before.code.tokens, prose.tokens, most.map(({ text }) => text)], [8, 7, ["http", " x", "let", " =", " 1"]]);
   assert.ok(byClass && spread && spreadOfProse && pooled);
+});
+
+test("without a limit the script prints what it printed before there was one, and with it the later runs are not read", () => {
+  const print = (...args) => spawnSync(process.execPath, [join(import.meta.dirname, "file-profile.mjs"), "--task", "hello-python", ...args, "--bootstrap", "100"], { encoding: "utf8" });
+  // Taken with the code as it was before.
+  assert.equal(createHash("sha256").update(print(place("whole"), place("whole.jsonl")).stdout).digest("hex"), "af82cc134d6a80c2e14b60e372eac4861a15518dfc3486af1158aedd6d1cd31b");
+  const { stdout } = print("--until", "23", place("whole"), place("whole.jsonl"));
+  const { until, batches: [{ runs }], whole } = JSON.parse(stdout);
+  assert.deepEqual([until, runs, whole.failed, whole.passed], [23, 23, 4, 14]);
+  writeFileSync(place("whole", "run-24", "requests.jsonl"), "{");
+  assert.equal(print("--until", "23", place("whole"), place("whole.jsonl")).stdout, stdout);
 });

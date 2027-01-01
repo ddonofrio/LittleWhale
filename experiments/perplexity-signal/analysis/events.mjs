@@ -124,12 +124,15 @@ export function writeFreeze(folder) {
   writeJson(join(folder, FREEZE), { frozen_at: new Date().toISOString(), files });
 }
 
-/** The freeze of a folder, `{sha256, files}`; refuses when there is none, or when a file was changed, added or removed since. */
-export function checkFreeze(folder, script) {
+/**
+ * The freeze of a folder, `{sha256, files}`; refuses when there is none, or when a file was changed, added or removed
+ * since. The files that `passed` names are not read, and are not among `files`.
+ */
+export function checkFreeze(folder, script, passed = () => false) {
   const file = join(folder, FREEZE);
   if (!existsSync(file)) throw new Error(`${folder} is not frozen: run ${script} before any look`);
-  const frozen = readJson(file).files;
-  const now = markingFiles(folder);
+  const frozen = readJson(file).files.filter((entry) => !passed(entry.file));
+  const now = markingFiles(folder).filter((name) => !passed(name));
   const changed = [
     ...frozen.filter(({ file: name, sha256 }) => !now.includes(name) || digest(join(folder, name)) !== sha256).map(({ file: name }) => name),
     ...now.filter((name) => !frozen.some((entry) => entry.file === name)),

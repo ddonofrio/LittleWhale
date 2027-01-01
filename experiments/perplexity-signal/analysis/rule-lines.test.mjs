@@ -2,7 +2,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { after, test } from "node:test";
@@ -123,4 +124,14 @@ test("twenty programs give a mean with its interval, and the script says the sam
   assert.deepEqual(rest, JSON.parse(JSON.stringify(result)));
   assert.match(start(place("many"), place("many.jsonl"), "--task", "bqueue", "--marks", place("many.marks")).stderr, /bqueue has no rules/);
   assert.match(start(place("many"), place("many.jsonl"), "--bootstrap", "9").stderr, /--marks <folder>/);
+});
+
+test("without the explorations the script prints what it printed before them, byte for byte", () => {
+  const print = (...args) => spawnSync(process.execPath, [join(import.meta.dirname, "rule-lines.mjs"), ...args, "--bootstrap", "100"], { encoding: "utf8" }).stdout;
+  const task = "fizzbuzz-swap-python";
+  const printed = print(place("many"), place("many.jsonl"), "--marks", place("many.marks")) + print("--task", task, place("places"), place("places.jsonl"), "--marks", place("places.marks"));
+  // The digest of a freeze changes with the hour it was made at. Taken with the code as it was before.
+  const digest = (text) => createHash("sha256").update(text).digest("hex");
+  const bound = ["many", "places"].reduce((text, name) => text.replace(digest(readFileSync(place(`${name}.marks`, "freeze.json"))), "-"), printed);
+  assert.equal(digest(bound), "075ba3f88f91dd908237c089148e12b77950691bb926107ca9feccc600b80133");
 });

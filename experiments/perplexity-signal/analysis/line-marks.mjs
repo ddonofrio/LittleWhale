@@ -8,8 +8,8 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
 import { rulesOf } from "../tasks/tasks.mjs";
 import { checkFreeze, writeFreeze } from "./events.mjs";
-import { leaveOut, openTask, optionsOf } from "./options.mjs";
-import { parametersOf, readJson, runScript } from "./records.mjs";
+import { leaveOut, limitOf, openTask, optionsOf } from "./options.mjs";
+import { isBeyond, parametersOf, readJson, runScript } from "./records.mjs";
 import { classOf, readOutcomes } from "./whole-runs.mjs";
 
 /** The classes of the runs that left a file. */
@@ -58,10 +58,10 @@ function readRules(file, run, length) {
   }));
 }
 
-function readAll(batches, folder) {
+function readAll(batches, folder, until) {
   const failed = failedOf(batches);
   const ruled = ruledOf(batches);
-  const files = existsSync(folder) ? readdirSync(folder) : [];
+  const files = existsSync(folder) ? readdirSync(folder).filter((name) => !isBeyond(name, until)) : [];
   const names = (runs) => runs.map((run) => run.name);
   // The marks of a run that is left out of a look stay in the folder, and are not read.
   const known = [...names(failed), ...batches.flatMap(({ dropped = [] }) => dropped)];
@@ -112,24 +112,30 @@ export function freezeLines(batches, folder) {
   return { ...countsOf(marks), ...(rules.size ? { rules: ruleCountsOf(rules) } : {}) };
 }
 
-/** The frozen marks: `{marks, rules, freeze}`, the first two by run. Refuses without a freeze, or when a file was changed since. */
-export function readLineMarks(batches, folder) {
-  const frozen = checkFreeze(folder, "line-marks.mjs");
-  return { ...readAll(batches, folder), freeze: frozen };
+/**
+ * The frozen marks: `{marks, rules, freeze}`, the first two by run. Refuses without a freeze, or when a file was changed
+ * since. The files of the runs above the limit `until` are not read.
+ */
+export function readLineMarks(batches, folder, until = undefined) {
+  const frozen = checkFreeze(folder, "line-marks.mjs", (name) => isBeyond(name, until));
+  return { ...readAll(batches, folder, until), freeze: frozen };
 }
 
 /**
  * The batches of a command line, each with its outcomes file after it, without the runs of the leave-out file:
- * `{task, batches, about}`, where `about` is what an output says of that file.
+ * `{task, batches, about, until}`, where `about` is what an output says of that file and of the limit `until`, the largest
+ * run number that is read.
  */
 export function batchesOf(pairs, options = {}) {
   if (!pairs.length || pairs.length % 2) throw new Error("Give each batch with its outcomes file after it");
+  const until = limitOf(options);
   const opened = Array.from({ length: pairs.length / 2 }, (_, index) => {
     const [path, file] = pairs.slice(index * 2, index * 2 + 2);
-    const { runs, task } = openTask(path, options.task);
-    return { path, file, task, runs, outcomes: readOutcomes(file, runs) };
+    const { runs, task } = openTask(path, options.task, until);
+    return { path, file, task, runs, outcomes: readOutcomes(file, runs, until) };
   });
-  return { task: opened[0].task, ...leaveOut(opened, options["leave-out"]) };
+  const { batches, about } = leaveOut(opened, options["leave-out"], until);
+  return { task: opened[0].task, batches, about: { ...(until === undefined ? {} : { until }), ...about }, until };
 }
 
 /** Every run of the batches with its outcome and the class of it: `{batch, run, name, outcome}`. Refuses a run name that occurs twice. */

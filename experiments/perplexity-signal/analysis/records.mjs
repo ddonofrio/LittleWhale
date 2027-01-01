@@ -17,10 +17,13 @@ export const writeLines = (file, values) => write(file, values.map((value) => `$
 
 export const requestFolder = (n) => String(n).padStart(4, "0");
 
-/** Every run of a batch, in the order of their numbers, as runs of `task`: Pong, unless another is given. */
-export function openBatch(folder, task) {
-  const names = readdirSync(folder).filter((name) => /^run-\d+$/.test(name));
-  if (!names.length) throw new Error(`No run-N folder in ${folder}`);
+/** Whether a name, `run-N` or a file of that run, is of a run above the limit `until`; none is without a limit. */
+export const isBeyond = (name, until = Infinity) => Number(/^run-(\d+)(?!\d)/.exec(name)?.[1] ?? 0) > until;
+
+/** Every run of a batch, in the order of their numbers, as runs of `task`: Pong, unless another is given. Of the runs above `until` nothing is opened. */
+export function openBatch(folder, task, until) {
+  const names = readdirSync(folder).filter((name) => /^run-\d+$/.test(name) && !isBeyond(name, until));
+  if (!names.length) throw new Error(`No run-N folder in ${folder}${until === undefined ? "" : ` up to run ${until}`}`);
   return names.sort((a, b) => a.slice(4) - b.slice(4)).map((name) => openRun(join(folder, name), task));
 }
 

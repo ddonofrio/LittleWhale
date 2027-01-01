@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { LOOKS, TOO_FEW, VERDICT, drawAgain, groupsOf, verdictOfLook } from "./looks.mjs";
 import { leaveOut, openTask, optionsOf, taskAbout } from "./options.mjs";
-import { callsFromResponse, generatedOf, generatedWithTop, parametersOf, readLines, runScript, writeJson, writeLines } from "./records.mjs";
+import { callsFromResponse, generatedOf, generatedWithTop, isBeyond, parametersOf, readLines, runScript, writeJson, writeLines } from "./records.mjs";
 import { SIGNALS, annotate, summary } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
 import { matchedAuc, percentileInterval, permutationP, random, sampleWithout } from "./stats.mjs";
@@ -33,11 +33,12 @@ export function classOf(outcome) {
   return items.every((value) => value === "yes") ? "passed" : "undecided";
 }
 
-/** The lines of an outcomes file by the name of their run. Refuses a line that names no run of the batch, or one named before. */
-export function readOutcomes(file, runs) {
+/** The lines of an outcomes file by the name of their run, without those above the limit `until`. Refuses a line that names no run of the batch, or one named before. */
+export function readOutcomes(file, runs, until = undefined) {
   const outcomes = new Map();
   for (const line of readLines(file)) {
     const name = typeof line.run === "number" ? `run-${line.run}` : line.run;
+    if (isBeyond(name, until)) continue;
     if (!runs.some((run) => run.name === name)) throw new Error(`${file} has a line for ${name}, which is no run of its batch`);
     if (outcomes.has(name)) throw new Error(`${file} has two lines for ${name}`);
     outcomes.set(name, line);

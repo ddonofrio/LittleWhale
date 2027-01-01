@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
@@ -233,4 +234,15 @@ test("the script writes its files, reads the mended games, and repeats itself", 
   assert.deepEqual([written.looks.map(({ look }) => look), written.looks[0].beside.mended.games, written.parameters.mended], [["T1", "T2"], 2, [2, 4]]);
   assert.equal(readLines(join(folder, "out", "fault-line.scores.jsonl")).length, 24);
   assert.equal(result.stdout, start("again").stdout);
+});
+
+const digest = (...texts) => createHash("sha256").update(texts.join("\n")).digest("hex");
+const fileOfOut = (...names) => readFileSync(join(folder, ...names), "utf8");
+
+test("without the explorations the script writes what it wrote before them, byte for byte", () => {
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(import.meta.dirname, "fault-line.mjs"), "--explore", join(folder, "bound"), join(folder, "seen.marks"), join(folder, "seen"), join(folder, "seen.jsonl"), "--bootstrap", "50", "--permutations", "50", "--mended", "2,4"], { encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  // The digest of the freeze changes with the hour it was made at. Taken with the code as it was before.
+  const written = fileOfOut("bound", "fault-line.json").replace(digest(fileOfOut("seen.marks", "freeze.json")), "-");
+  assert.equal(digest(stdout, written, fileOfOut("bound", "fault-line.scores.jsonl")), "784ac42cf87f1c192a1cf6a56053d8d9dc44857c27bde7b396fb08b7e2c52aa9");
 });

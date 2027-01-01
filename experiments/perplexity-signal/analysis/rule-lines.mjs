@@ -5,6 +5,7 @@
 
 import { PLACES, rulesOf, touchedBy } from "../tasks/tasks.mjs";
 import { writesOf } from "./code-lines.mjs";
+import { EXPLORATIONS, SCORES, exploredBy, exploredOf, peaksOf, producedOf, rowOf, scoreBy, waysOf } from "./explorations.mjs";
 import { FAULT_LINE, areaAmong, byGame, figuresOf, firstWritten, holding, likeLines, usable } from "./fault-line.mjs";
 import { batchesOf, batchesRead, classedOf, readLineMarks } from "./line-marks.mjs";
 import { optionsOf } from "./options.mjs";
@@ -30,11 +31,11 @@ export function breaks(name, { task, failed }, rule) {
   return failed.includes(rule);
 }
 
-/** Every program with its rule lines: `{batch, run, name, touched, broken, rules, lines}`, `lines` by number, each scored where it was first written. */
-export function scorePrograms(batches, rules, parameters = RULE_LINES) {
+/** Every program with its rule lines: `{batch, run, name, touched, broken, rules, lines}`, `lines` by number, each scored where it was first written. An exploration reads the writes in its own way. */
+export function scorePrograms(batches, rules, parameters = RULE_LINES, readWrites = writesOf) {
   return classedOf(batches).filter(({ run }) => rules.has(run.name)).map(({ batch, run, name, outcome }) => {
     const { lines: text, rules: marked } = rules.get(run.name);
-    const writes = writesOf(run);
+    const writes = readWrites(run);
     const numbers = [...new Set(Object.values(marked).flat())].sort((a, b) => a - b);
     // The line of any rule is no control, whichever rule is looked at.
     const excluded = new Map(writes.map((write) => [write, new Set(numbers.map((number) => holding(write.lines, text[number - 1], number)?.number))]));
@@ -47,7 +48,7 @@ export function scorePrograms(batches, rules, parameters = RULE_LINES) {
       if (!line.code || !line.tokens) return { ...place, left_out: "no_code" };
       if (line.impossible) return { ...place, left_out: "impossible_values" };
       const controls = likeLines(line, write.lines.filter((other) => usable(other) && !excluded.get(write).has(other.number)), parameters).near;
-      return { ...place, left_out: controls.length < parameters.least_controls ? "few_controls" : null, kind: line.kind, entropy: line.entropy, surprisal: line.surprisal, off_favourite: line.off_favourite, token: line.peak, controls };
+      return { ...place, left_out: controls.length < parameters.least_controls ? "few_controls" : null, kind: line.kind, entropy: line.entropy, surprisal: line.surprisal, off_favourite: line.off_favourite, token: line.peak, controls, ...exploredOf(line) };
     };
     return {
       batch, run: run.name, name, touched: touchedBy(run.task.code), rules: marked, lines: new Map(numbers.map((number) => [number, scored(number)])),
@@ -63,42 +64,47 @@ const eventsOf = ({ run, rules, lines }, wanted) => {
 };
 
 /** The figures of a group of programs over the lines of the `wanted` rules. */
-function groupOf(programs, wanted, purpose, parameters) {
+function groupOf(programs, wanted, purpose, parameters, signals) {
   const events = programs.flatMap((program) => eventsOf(program, wanted));
   const own = [...Map.groupBy(events, ({ run }) => run)];
-  const items = (signal) => events.map((event) => ({ run: event.run, score: event[signal], controls: event.controls.map((control) => control[signal]) }));
+  const controlsOf = (event, signal) => event.controls.map((control) => scoreBy(control, signal)).filter((score) => score !== null);
+  const items = (signal) => events.map((event) => ({ run: event.run, score: scoreBy(event, signal), controls: controlsOf(event, signal) })).filter(({ score, controls }) => score !== null && controls.length);
   const enough = own.length >= parameters.least_programs;
   const pooled = (signal) => {
-    if (!enough) return { area: null, interval: null };
-    const { auc, interval } = figuresOf(items(signal), `rules:${purpose}:${signal}`, { ...parameters, permutations: 0 });
+    const own = enough ? items(signal) : [];
+    if (!own.length) return { area: null, interval: null };
+    const { auc, interval } = figuresOf(own, `rules:${purpose}:${signal}`, { ...parameters, permutations: 0 });
     return { area: auc, interval };
   };
-  const areaOf = (signal) => (event) => areaAmong(event[signal], event.controls.map((control) => control[signal]));
+  const areasOf = (lines, signal) => lines.map((event) => (scoreBy(event, signal) === null ? null : areaAmong(scoreBy(event, signal), controlsOf(event, signal)))).filter((area) => area !== null);
   return {
     programs: own.length, lines: events.length, ...(enough ? {} : { reason: `fewer than ${parameters.least_programs} programs` }),
-    ...Object.fromEntries(SIGNALS.map((signal) => [signal, pooled(signal)])),
+    ...Object.fromEntries(signals.map((signal) => [signal, pooled(signal)])),
     // The share of the lines that hold a draw off the favourite, each a mean over the programs.
     off_favourite: {
       rule_lines: mean(byGame(events, (event) => Number(event.off_favourite))),
       like_lines: mean(byGame(events, ({ controls }) => mean(controls.map((control) => Number(control.off_favourite))))),
     },
-    by_program: own.map(([run, lines]) => ({ run, lines: lines.length, ...Object.fromEntries(SIGNALS.map((signal) => [signal, mean(lines.map(areaOf(signal)))])) })),
+    by_program: own.map(([run, lines]) => ({ run, lines: lines.length, ...Object.fromEntries(signals.map((signal) => [signal, mean(areasOf(lines, signal))])) })),
   };
 }
 
-/** A row for each program and place: the largest values over the place's lines that have them, like lines or not. */
-const placesOf = (programs) => programs.flatMap(({ run, name, touched, broken, rules, lines }) => PLACES.map((place) => {
+/** A row for each program and place: the largest values over the place's lines that have them, and the smallest margin, like lines or not. */
+const placesOf = (programs, signals) => programs.flatMap(({ run, name, touched, broken, rules, lines }) => PLACES.map((place) => {
   const valued = rules[place].map((number) => lines.get(number)).filter(({ entropy }) => entropy !== undefined);
-  const largest = (signal) => (valued.length ? Math.max(...valued.map((line) => line[signal])) : null);
+  const largest = (signal) => {
+    const values = valued.map((line) => line[signal]).filter((value) => value !== null);
+    return values.length ? Math[signal === "margin" ? "min" : "max"](...values) : null;
+  };
   return {
     run, outcome: name, place, touched: touched.includes(place), broken: broken[place], lines: rules[place].length, lines_with_values: valued.length,
-    entropy: largest("entropy"), surprisal: largest("surprisal"), off_favourite: valued.length ? valued.some((line) => line.off_favourite) : null,
+    ...Object.fromEntries(signals.map((signal) => [signal, largest(signal)])), off_favourite: valued.length ? valued.some((line) => line.off_favourite) : null,
   };
 }));
 
 /** The groups of programs, each rule alone, a row for each rule line, and for a FizzBuzz one for each place. */
-export function judgeRules(programs, codes, parameters = RULE_LINES) {
-  const of = (own, wanted, purpose) => groupOf(own, wanted, purpose, parameters);
+export function judgeRules(programs, codes, parameters = RULE_LINES, signals = SIGNALS) {
+  const of = (own, wanted, purpose) => groupOf(own, wanted, purpose, parameters, signals);
   const named = (name) => programs.filter((program) => program.name === name);
   const rows = programs.flatMap(({ run, rules, broken, lines }) => codes.flatMap((rule) => rules[rule].map((number) => {
     const { text, left_out: leftOut, request = null, entropy = null, surprisal = null, controls, token } = lines.get(number);
@@ -114,17 +120,38 @@ export function judgeRules(programs, codes, parameters = RULE_LINES) {
       return [rule, { all: of(programs, [rule], rule), broken: of(side(true), [rule], `${rule}:broken`), followed: of(side(false), [rule], `${rule}:followed`), not_known: side(null).length }];
     })),
     lines: rows,
-    ...(codes === PLACES ? { places: placesOf(programs) } : {}),
+    ...(codes === PLACES ? { places: placesOf(programs, signals) } : {}),
   };
 }
 
-await runScript(import.meta.url, "[--task <code>] [--leave-out <file>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <folder> [--parameter value ...]", 4, (...args) => {
-  const { rest, options: { marks: folder, task: code = "zib", ...options } } = optionsOf(args, ["task", "leave-out", "marks"]);
+/**
+ * The explorations that the options ask for, null for none: what `judgeRules` gives by each way of scoring, a row for
+ * each rule line that has values, like lines or not, and where each program first generated the lines of its first write.
+ */
+export function exploreRules(batches, rules, codes, parameters, options) {
+  const ways = waysOf(options);
+  if (!ways.length) return null;
+  const { read, as } = exploredBy(writesOf, options);
+  const results = Object.fromEntries(ways.map((way) => {
+    const programs = scorePrograms(batches, rules, parameters, as(way));
+    return [way, { ...judgeRules(programs, codes, parameters, SCORES), peaks: peaksOf(programs.flatMap((program) => eventsOf(program, codes))) }];
+  }));
+  const lines = scorePrograms(batches, rules, parameters, as("whole_write")).flatMap(({ run, name, rules: marked, lines: own }) => [...own.values()].filter(({ values }) => values).map((event) => {
+    const { number: line, written_at, request, text, kind, left_out: leftOut, controls } = event;
+    return rowOf({ run, class: name, rules: codes.filter((rule) => marked[rule].includes(line)), line, written_at, request, text, kind, left_out: leftOut }, event, controls, ways);
+  }));
+  const programs = classedOf(batches).filter(({ run }) => rules.has(run.name)).map(({ run, name }) => ({ run: run.name, class: name, ...producedOf(read(run)) }));
+  return { results, lines, ...(options["first-production"] ? { programs } : {}) };
+}
+
+await runScript(import.meta.url, "[--task <code>] [--leave-out <file>] [--until <run number>] [--first-production] [--with-lead] [--peaks] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <folder> [--parameter value ...]", 4, (...args) => {
+  const { rest, options: { marks: folder, task: code = "zib", ...options } } = optionsOf(args, ["task", "leave-out", "marks", "until"], EXPLORATIONS);
   const { places, parameters } = parametersOf(rest, RULE_LINES);
   const codes = rulesOf(code);
   if (!codes.length) throw new Error(`The task ${code} has no rules to mark`);
   if (!folder) throw new Error("Give the marks with --marks <folder>");
-  const { batches, about } = batchesOf(places, { ...options, task: code });
-  const { rules, freeze } = readLineMarks(batches, folder);
-  console.log(JSON.stringify({ task: code, ...about, batches: batchesRead(batches), freeze, parameters, ...judgeRules(scorePrograms(batches, rules, parameters), codes, parameters) }, null, 2));
+  const { batches, about, until } = batchesOf(places, { ...options, task: code });
+  const { rules, freeze } = readLineMarks(batches, folder, until);
+  const explorations = exploreRules(batches, rules, codes, parameters, options);
+  console.log(JSON.stringify({ task: code, ...about, batches: batchesRead(batches), freeze, parameters, ...judgeRules(scorePrograms(batches, rules, parameters), codes, parameters), ...(explorations ? { explorations } : {}) }, null, 2));
 });

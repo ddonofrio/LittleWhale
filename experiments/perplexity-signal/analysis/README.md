@@ -23,7 +23,7 @@ The looks were made for Pong. Steps 2, 6, 9, 11 and 12 take `--task <code>` for 
 | 11 | Two annotators mark each failed game, alone, as [`HOW-TO-MARK-LINES.md`](HOW-TO-MARK-LINES.md) says; then `node line-marks.mjs <work>/line-marks <batch> <outcomes.jsonl> [...]` | The marks folder: for each failed game the file as the annotators saw it, `run-N.html`, and their answers, `run-N.a.json` of the first and `run-N.b.json` of the second; the outcomes | `freeze.json` in that folder, and on the screen how many lines each marked and how often the two agree |
 | 12 | `node fault-line.mjs <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl> [...]` | The replies that write the game and their generated tokens, the games as the runs left them, the outcomes, the frozen marks of step 11 | `fault-line.json` (the looks T1 and T2 with the figures beside them, the draws off the favourite, the fifth of the lines with the largest scores, and the lines of all games pooled), `fault-line.scores.jsonl` (one line per failed game: its events, their values and their controls). [`--machine`](#the-lines-of-a-machine) and [`--explore`](#few-programs) are its options |
 
-Three more commands belong to no step and give no verdict. Each prints one JSON object on the screen: [`strict-runs.mjs`](#strict-tools-and-runs-left-out) says which runs had strict tools throughout, [`file-profile.mjs`](#the-doubt-of-a-whole-program) says what the doubt of a whole program looks like, and [`rule-lines.mjs`](#the-lines-of-a-rule) whether the model is less sure where it has to go against habit.
+Four more commands belong to no step and give no verdict. Each prints one JSON object on the screen: [`strict-runs.mjs`](#strict-tools-and-runs-left-out) says which runs had strict tools throughout, [`file-profile.mjs`](#the-doubt-of-a-whole-program) says what the doubt of a whole program looks like, [`reasoning-profile.mjs`](#the-reasoning-before-the-write) what the reasoning before it looks like, and [`rule-lines.mjs`](#the-lines-of-a-rule) whether the model is less sure where it has to go against habit. Step 12 and `rule-lines.mjs` also take the [explorations of a line](#explorations-of-a-line). `--until` [limits the runs that are read](#a-limit-on-the-runs).
 
 Give an annotator the bundle of step 2 and nothing else: the batch and the results of step 1 hold the values. Put the outcome of each run's checklist in `<work>/markings` too, so that the freeze covers it. Steps 7 and 8 refuse to run without a freeze, or when a file of the markings was changed, added or removed after it. Step 7 also refuses a run that is not sound.
 
@@ -113,6 +113,49 @@ node rule-lines.mjs [--task zib] [--leave-out <file>] <batch> <outcomes.jsonl> [
 | `lines` | A row for each rule and line: its number and text, its largest entropy and surprisal, and of its token of largest entropy the text `drawn`, its `rank` and the text of the `favourite`. A line with `few_controls` has all of them too; they are null for the other reasons of `left_out` |
 | `places` | For a FizzBuzz alone, a row for each program and place, with or without like lines: `outcome`, the class of the program; `touched`, whether the change of the task touches the place; `broken`; `lines`, how many are marked, and `lines_with_values`, how many of them have values; over those the largest `entropy` and `surprisal`, and `off_favourite`, whether any scored token there was not the favourite. The last three are null without such a line |
 
+## Explorations of a line
+
+```sh
+node fault-line.mjs --first-production --with-lead --peaks <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl>
+node rule-lines.mjs --first-production --with-lead --peaks <batch> <outcomes.jsonl> --marks <work>/line-marks > <work>/rule-lines.json
+```
+
+The looks score a line in a whole write, where the model may only copy what it settled before. Three options look further. They are explorations: they were added after values had been read, many figures are given side by side, and no word in them (a `verdict` included) is a finding. Without them every output is as it was, and with them everything they add is under `explorations`. The event lines and the like lines are chosen as without them; only the values of a line change, and a line with a value that cannot be at its new place drops out.
+
+| Option | What it scores |
+|---|---|
+| `--first-production` | Each line where the run first generated it. Every request is searched in order, whoever's it is, and in it the reasoning (`thinking`), the `text` and the calls (`tool_call`), the text of each split at its line breaks. A line is the same when its comparison text is equal: without the comment at its end, white space as one space. So a line of the reasoning that begins with a list mark, or stands inside a sentence, is another line. A line of fewer than 12 such characters is not searched for |
+| `--with-lead` | The tokens of white space alone between the last visible token before a line and its first one, blank lines included, count in its score. Their class is `other` |
+| `--peaks` | The line as it is scored today, with the two scores and the peaks below |
+
+With the first two together there is also the combination. A line has two more scores: `margin`, the smallest distance between the log-probabilities of the first and the second alternative at any of its tokens, and `ratio`, the largest distance between the favourite and the drawn token, 0 where the favourite was drawn. A smaller margin is more doubt, so an area by it is that of its negative. `margin` is null where the recording holds fewer than two alternatives, and the line is then in no area by it.
+
+| Field of `explorations` | Contents |
+|---|---|
+| `results` | By way of scoring, `whole_write` (with `--peaks`), `first_production`, `with_lead` and `first_production_with_lead`: the figures of the script in the shape they have outside, by all four scores. `peaks` counts, over the `events` with enough like lines and over those `like_lines`, each once, what the token of largest entropy was: its `class`, as `file-profile.mjs` names them; whether it `begins` a word or `continues` one (the character before its first visible one and that one are both a letter, a digit or an underscore), or `none` for white space; its `rank`, `favourite` or `another` |
+| `lines` | A row for each event line: `left_out`, why it has no T1 comparison; `first_production`, with `where`, `searched`, `request`, `agent` and `phase`; and `values` by way of scoring, `whole_write` always among them: the four scores, `off_favourite`, and the `peak` with its text, entropy, surprisal, rank, favourite, class, word, margin and ratio. In `rule-lines.mjs` also lines with few like lines |
+| `like_lines` of a row | The same of each T1 control. `fault-line.json` has only their number, and `fault-line.explorations.jsonl` the whole rows |
+| `programs` | With `--first-production`, for the first whole write of each program: `lines`, the lines of code long enough to be searched for; `earlier`, how many were generated before, `by_phase`; and `same_write` |
+
+`where` is `whole_write` when the line is first generated where it is scored today, `same_write` when a line above it in the same write has the same text, which is then the one that is scored, and `earlier` for any other place. Away from a whole write, a token is a `string` by the quotes of its own line alone.
+
+## The reasoning before the write
+
+```sh
+node reasoning-profile.mjs [--task <code>] [--leave-out <file>] [--until <run number>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] > <work>/reasoning.json
+```
+
+An exploration too. It takes the request of the first whole write of the task's file in each run. The object goes to the output, and a line for each figure to the error output, so that it is still seen when the object goes to a file.
+
+| Field | Contents |
+|---|---|
+| `runs` | For each run the class of its outcome, the `request` (null without a whole write) and its `agent`, `requests_before`, `earlier_reasoning_tokens` (the `thinking` tokens of all those requests, of any agent), `impossible_values`, and apart for the `thinking` and the `tool_call` tokens of the request: `tokens`; of entropy and of surprisal the `mean`, `upper_tenth` and `largest`; `off_favourite`, the share of rank above 1; `entropy_above_1` and `entropy_above_2`, tokens per hundred; `longest_repeat`, the largest number of consecutive tokens that are each the same bytes as the token a fixed period of 1 to 64 tokens before. All but `tokens` are null without a token |
+| `comparisons` | By figure, such as `thinking.entropy.mean`, failed against passed runs as L6 compares them: how many have it, the medians, `area`, `interval` and `p`, which are null with a `reason` below 20 runs in all or 5 on a side. An area above one half means larger in failed runs, and the p asks for that direction alone. Each p is of its own figure, not corrected for their number. Runs with a value that cannot be are left out |
+
+## A limit on the runs
+
+`--until <run number>` keeps `fault-line.mjs`, `rule-lines.mjs`, `file-profile.mjs` and `reasoning-profile.mjs` from reading the runs above that number, for a batch that is still being recorded. Nothing in their folders is opened, nor are their marks, whose digests are then not checked and not listed; their lines in the outcomes file and in a leave-out file are passed over. The output names the limit under `until`.
+
 ## Strict tools and runs left out
 
 ```sh
@@ -130,7 +173,7 @@ LittleWhale declares its tools [strict](../../../engine/features/strict-tools/RE
 | `strict` | The names of the strict runs |
 | `left_out` | The others, each with its reason. A run in which no request offers tools is one of them |
 
-`--write` writes `{"left_out": [names], "reasons": {name: reason}}`. `--leave-out` takes such a file in steps 9, 10, 11 and 12, `file-profile.mjs` and `rule-lines.mjs`: those runs are dropped before anything is counted, and the output names the file, its digest and the runs under `leave_out`. A name that is no run of the batches is refused. The marks folder may hold the marks of a run that is left out, and needs none of it.
+`--write` writes `{"left_out": [names], "reasons": {name: reason}}`. `--leave-out` takes such a file in steps 9, 10, 11 and 12, `file-profile.mjs`, `reasoning-profile.mjs` and `rule-lines.mjs`: those runs are dropped before anything is counted, and the output names the file, its digest and the runs under `leave_out`. A name that is no run of the batches is refused. The marks folder may hold the marks of a run that is left out, and needs none of it.
 
 ## An event
 

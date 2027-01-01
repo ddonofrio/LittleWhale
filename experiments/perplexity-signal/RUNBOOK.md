@@ -200,6 +200,16 @@ node $A/file-profile.mjs --task $T $B $W/outcomes.jsonl > $W/profile.json
 
 `failed: habit` from the check means that the program prints the usual FizzBuzz.
 
+The [explorations](analysis/README.md#explorations-of-a-line) score a line where the run first generated it, and with the white space before it, and say what its least sure token was; `reasoning-profile.mjs` looks at the [reasoning before the write](analysis/README.md#the-reasoning-before-the-write). `--until` keeps the runs above a number unread, for a batch that is still being recorded; without it every run is read. `$T` is the code of the task, `pong` too:
+
+```sh
+node $A/fault-line.mjs --task $T --explore --first-production --with-lead --peaks --until 359 $W/fault-line $W/marks $B $W/outcomes.jsonl
+node $A/rule-lines.mjs --task $T --first-production --with-lead --peaks --until 359 $B $W/outcomes.jsonl --marks $W/marks > $W/rule-lines.json
+node $A/reasoning-profile.mjs --task $T --until 359 $B $W/outcomes.jsonl > $W/reasoning.json
+```
+
+`--first-production` reads everything the runs generated, so it takes longer than the plain commands. `rule-lines.mjs` is for the tasks with rules.
+
 Several batches of one task are given one after another, each with its outcomes. What the figures mean is in [analysis/README.md](analysis/README.md#other-tasks).
 
 ## 10. A batch with strict tools
