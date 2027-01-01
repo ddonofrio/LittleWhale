@@ -4,12 +4,14 @@ The scripts that answer one question about a batch of recorded runs: do the mode
 
 A batch is a folder with a `run-1`, `run-2`, ... in the recorder's format. The scripts only read it. Keep everything they write in another folder, `<work>` below.
 
+The looks were made for Pong. Steps 2, 6, 9, 11 and 12 take `--task <code>` for the runs of another [task](../tasks/README.md); what changes is under [Other tasks](#other-tasks).
+
 ## The order
 
 | # | Command | Reads | Writes |
 |---|---|---|---|
 | 1 | `node soundness.mjs <batch> <work>/soundness` | All records | `run-N.json`: the sanity of the values, the agreement of the two sides, the positive control, and `sound`. Exits with 1 when a run is not sound |
-| 2 | `node blind-bundle.mjs <batch> <work>/bundle` | Messages, tool names, the text of the tokens, `environment/` | `run-N/`: `HOW-TO-MARK.md`, `conversations/*.txt`, `files/` |
+| 2 | `node blind-bundle.mjs <batch> <work>/bundle` | Messages, tool names, the text of the tokens, `environment/` | `run-N/`: `HOW-TO-MARK.md`, `conversations/*.txt`, `files/`. With `--outcomes <outcomes.jsonl>` the folder for the annotators of step 11 in its place, described under [Other tasks](#other-tasks) |
 | 3 | Two annotators mark each run, alone, as `HOW-TO-MARK.md` says | Their copy of the bundle only | One marks file each per run |
 | 4 | `node resolve-marks.mjs <batch>/run-N <annotator> <marks.jsonl> <work>/markings`, per run and annotator | The marks; the bytes and positions of the tokens | `run-N.<annotator>.events.jsonl` |
 | 5 | `node freeze-events.mjs <batch> <work>/markings` | The markings | `freeze.json`: the digest of every file in the folder |
@@ -19,7 +21,7 @@ A batch is a folder with a `run-1`, `run-2`, ... in the recorder's format. The s
 | 9 | `node whole-runs.mjs <work>/whole-runs <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...]` | The replies and generated tokens, the outcome of each run's checklist | `whole-runs.json` (the looks L6, L7 and L8: the verdict, figures, baseline and runs left out of each, and every parameter), `whole-runs.scores.jsonl` (one line per run, with its scores in each look, or why it was left out) |
 | 10 | `node first-call.mjs <work>/first-call <batch> [<batch> ...]` | The first request of each run, its reply and generated tokens | `first-call.json` (the looks L9 to L11, and what the draw of the token that chooses the tool was like on each side, and which tool names the thought before the call holds), `first-call.scores.jsonl` (one line per run: its side, the tool, its scores in each look or why it was left out, and the token that chooses the tool) |
 | 11 | Two annotators mark each failed game, alone, as [`HOW-TO-MARK-LINES.md`](HOW-TO-MARK-LINES.md) says; then `node line-marks.mjs <work>/line-marks <batch> <outcomes.jsonl> [...]` | The marks folder: for each failed game the file as the annotators saw it, `run-N.html`, and their answers, `run-N.a.json` of the first and `run-N.b.json` of the second; the outcomes | `freeze.json` in that folder, and on the screen how many lines each marked and how often the two agree |
-| 12 | `node fault-line.mjs <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl> [...]` | The replies that write the game and their generated tokens, the games as the runs left them, the outcomes, the frozen marks of step 11 | `fault-line.json` (the looks T1 and T2 with the figures beside them, the draws off the favourite, the fifth of the lines with the largest scores, and the lines of all games pooled), `fault-line.scores.jsonl` (one line per failed game: its events, their values and their controls) |
+| 12 | `node fault-line.mjs <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl> [...]` | The replies that write the game and their generated tokens, the games as the runs left them, the outcomes, the frozen marks of step 11 | `fault-line.json` (the looks T1 and T2 with the figures beside them, the draws off the favourite, the fifth of the lines with the largest scores, and the lines of all games pooled), `fault-line.scores.jsonl` (one line per failed game: its events, their values and their controls). [`--machine`](#the-lines-of-a-machine) and [`--explore`](#few-programs) are its options |
 
 Give an annotator the bundle of step 2 and nothing else: the batch and the results of step 1 hold the values. Put the outcome of each run's checklist in `<work>/markings` too, so that the freeze covers it. Steps 7 and 8 refuse to run without a freeze, or when a file of the markings was changed, added or removed after it. Step 7 also refuses a run that is not sound.
 
@@ -28,6 +30,47 @@ Steps 9 and 10 need no marks, freeze, soundness results or replay. In their plac
 A parameter is changed with `--name value` at the end of steps 1, 6, 7, 8, 9, 10 and 12. Change one before the values are opened, never after.
 
 `node --test` in this folder runs the tests, on the synthetic recordings of `testing/synthetic.mjs`: an effect planted at the events, no effect, and too few events. Those of L6 to L11, T1 and T2 write small run folders of their own.
+
+## Other tasks
+
+```sh
+node blind-bundle.mjs --task zib --outcomes <outcomes.jsonl> <batch> <work>/to-mark
+node line-marks.mjs --task zib <work>/line-marks <batch> <outcomes.jsonl>
+node fault-line.mjs --task zib --explore <work>/fault-line <work>/line-marks <batch> <outcomes.jsonl>
+node fault-line.mjs --task bqueue --machine --explore <work>/machine-lines <batch> <outcomes.jsonl>
+```
+
+`--task` says which file is looked for and in which language it is read; without it the task is Pong. A batch whose manifest names another task is refused. An output of another task says so under `task`, and its words *game* and `games` then mean the task's program. The looks and their parameters are the same, with these differences:
+
+- **The file.** A write counts when the last part of its path is the file's name, so `test_zib.py` is no write of `zib.py`. For Pong it is enough that the path ends in the name.
+- **The lines of code.** Every line that is no comment and holds a letter, a digit or an underscore. A comment line begins with `#` in Python and Bash, and with `//`, `/*` or `*` in the others.
+- **The comment at the end of a line.** It begins at a `#` at the start of the line or after white space in Python and Bash, and at `//` in the others. Inside a string that ends the scored part of the line too.
+- **The kinds of a line** have the same names, each with the patterns of its language in [`languages.mjs`](languages.mjs): `import`, `control`, `function` (the header of a function, a class or a type), `declaration` (with a keyword or a type), `assignment`, `call` and `other`. They are tried in this order. `listener` is Pong's alone. In C and C++ a line that begins with `#` is an `import` when it includes a file, and otherwise `other`. In Bash a command is a `call`.
+- **The keywords** that divide `syntax` are those of the language.
+- **The annotators' copy** has the ending of the task's file, such as `run-7.py`.
+
+`blind-bundle.mjs --outcomes` makes a folder for each run to mark, with `HOW-TO-MARK-LINES.md`, `prompt.txt`, the file, the file with its lines numbered, and `found.json`: what the check found, with the expected output beside what was printed. It holds no value. The runs to mark are those that fail and, for a task with rules, every run with a file. The annotator's answers and the copy `run-N.py` go into the marks folder.
+
+**The rules.** A task may have rules against habit, which [`tasks.mjs`](../tasks/tasks.mjs) lists: `zib` has `R1` to `R6`. Its marks folder holds for every run with a file also `run-N.rules.json`, the lines that decide each rule. Step 11 checks them and freezes them with the rest.
+
+### The lines of a machine
+
+`fault-line.mjs --machine` takes as events the `machine_lines` of each failed run's outcome, in the place of an annotator's marks; the command then has no marks folder, and there is no freeze, since the digest of the outcomes file is in the output. They are numbers of the lines of the file that the run left. What they mean depends on [the check](../outcomes/README.md#the-other-tasks):
+
+- a file that does not compile: the lines that the compiler's errors name, where the compiler noticed the fault;
+- `bqueue` under the thread sanitizer: every line of the header that stands in any report of any case. A report of a race holds the stacks of both sides, and often where a lock was taken, so most of these lines are involved and not at fault. `notes.reports` in the outcome has the lines of each report;
+- a program that only printed something wrong, or a case that failed without a report: none.
+
+### Few programs
+
+A look needs 20 programs for its word, whatever the task. `--explore` adds what can be read of fewer, under `explore` and in the last lines on the screen, and changes nothing else:
+
+| Field | Contents |
+|---|---|
+| `failed`, `with_an_event` | The failed programs, and those with an event among the code lines of the write that stands for them |
+| `share_of_lines` | The mean share of a program's code lines that its fifth holds, which is rounded up |
+| `top_fifth` | By signal, `hits`: the programs with an event in that fifth; `by_chance`: `share_of_lines` times the programs, which is right when each has one event. With more, as `--machine` gives, chance alone hits more often: compare with the `by_chance` of `top_fifth` outside `explore`, which counts them |
+| `T1` | The area of each program, as `by_program`, and the mean with its interval, which is null below 20 programs |
 
 ## An event
 
@@ -90,6 +133,9 @@ Each parameter is written into the output of the script that uses it.
 | Soundness: rounding allowed; the median difference allowed between a token generated and read again, over tokens of at least 0.1 nats, before the first token that is not read again as itself; the share of a reply's tokens that may not be; how well entropy must tell free choices from boilerplate | `tolerance` 0.001, `max_median_difference` 0.05, `informative_surprisal` 0.1, `max_ids_differ_share` 0.5, `min_control_auc` 0.8 |
 
 ## Limits
+
+- A docstring of Python counts as code, and a statement of C, C++ or Rust that begins with `*`, such as `*slot = value;`, counts as a comment line and is not scored.
+- The kinds of a line are told by patterns on one line, not by a parser: a statement over several lines has the kind of each of its lines.
 
 - T1 compares lines of one game and says where in a file the model was unsure, not whether the file fails: the largest value of a whole file did not tell failed games from passed ones in the explored runs.
 - T2 partly measures how unusual a line is, since the line it is compared with is the common form of it. The unmarked lines beside it show what a line without a fault gives.

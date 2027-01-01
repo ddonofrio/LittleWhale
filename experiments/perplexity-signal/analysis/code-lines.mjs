@@ -1,46 +1,43 @@
-// The lines of a game as the model wrote them: which are code, of what kind, how alike two are, and the largest values
-// among the tokens of each. Used by the looks at the line of the fault.
+// The lines of a task's file as the model wrote them: which are code, of what kind, how alike two are, and the largest
+// values among the tokens of each. Used by the looks at the lines of a program.
 
+import { languageOf, scriptsIn } from "./languages.mjs";
 import { joinTokens, generatedWithTop } from "./records.mjs";
-import { KEYWORDS, classesOf } from "./signals.mjs";
+import { classesOf } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
-import { FILE, writesTheGame } from "./whole-runs.mjs";
+import { isFileOf, writesTheGame } from "./whole-runs.mjs";
 
-/** The kind of a statement by its text, the first that fits; the patterns are those of the exploration. */
-const KINDS = [
-  ["listener", /addEventListener/],
-  ["declaration", /^(const|let|var)\b/],
-  ["function", /^function/],
-  ["control", /^(if|else|\}|for|while|return|switch)/],
-  ["assignment", /[^=!<>]=[^=]|\+\+|--/],
-  ["call", /\(/],
-];
-export const kindOf = (text) => KINDS.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
+/** The kind of a statement by its text, the first of its language that fits. */
+export const kindOf = (text, language) => languageOf(language).kinds.find(([, pattern]) => pattern.test(text))?.[0] ?? "other";
 
+/** A `#` begins a comment at the start of a line or after white space, so that `$#`, `${#x}` and `"#fff"` begin none. */
+const HASH = /(?:^|[ \t])#/;
 /** The text of a line that is compared with another's: without the comment at its end, white space as one space. */
-const likeOf = (text) => text.split("//")[0].replace(/\s+/g, " ").trim();
+const likeOf = (text, tail) => text.split(tail === "#" ? HASH : tail)[0].replace(/\s+/g, " ").trim();
 
-/** The lines of a file, `{number, text, code, kind, like}`. Code lies inside a script element, is no comment and no tag, and says something. */
-export function linesOfText(content) {
-  const inside = [...content.matchAll(/<script\b[^>]*>([\s\S]*?)(?:<\/script|$)/gi)].map((match) => {
-    const from = match.index + match[0].indexOf(">") + 1;
-    return [from, from + match[1].length];
-  });
+/**
+ * The lines of a file, `{number, text, code, kind, like}`. A line of code is no comment and says something; in HTML it
+ * also lies inside a script element and is no tag.
+ */
+export function linesOfText(content, language = "html") {
+  const inside = language === "html" ? scriptsIn(content) : [[0, Infinity]];
+  const { comment, tail } = languageOf(language);
   let at = 0;
   return content.split("\n").map((line, index) => {
     const first = at + line.search(/\S|$/);
     at += line.length + 1;
     const text = line.trim();
-    const code = inside.some(([from, to]) => first >= from && first < to) && !/^(\/\/|\/\*|\*|<)/.test(text) && /[\p{L}\p{N}_]/u.test(text);
-    return { number: index + 1, text, code, kind: kindOf(text), like: likeOf(text) };
+    const code = inside.some(([from, to]) => first >= from && first < to) && !comment.test(text) && /[\p{L}\p{N}_]/u.test(text);
+    return { number: index + 1, text, code, kind: kindOf(text, language), like: likeOf(text, tail) };
   });
 }
 
 /**
- * Where the content of each call of a reply that writes the game stands, in bytes of the joined tokens. A file can hold the
- * closing mark of a parameter, which LittleWhale mends: a parameter ends at a mark that another one or the call's end follows.
+ * Where the content of each call of a reply that writes the task's file stands, in bytes of the joined tokens. A file can
+ * hold the closing mark of a parameter, which LittleWhale mends: a parameter ends at a mark that another one or the call's
+ * end follows.
  */
-function contentsIn(text) {
+function contentsIn(text, task) {
   const calls = text.split(/(?=<function=)/);
   let at = 0;
   return calls.flatMap((call) => {
@@ -48,57 +45,86 @@ function contentsIn(text) {
     at += call.length;
     const values = Object.fromEntries([...call.matchAll(/<parameter=([^>\n]*)>\n([\s\S]*?)\n<\/parameter>(?=\s*(?:<parameter=|<\/function>|<\/tool_call>|$))/g)].map((match) => [match[1], { text: match[2], from: from + match.index + match[0].indexOf("\n") + 1 }]));
     const path = values.file_path ?? values.path;
-    return path?.text.trim().endsWith(FILE) && values.content ? [{ from: values.content.from, to: values.content.from + values.content.text.length }] : [];
+    return path && isFileOf(task, path.text.trim()) && values.content ? [{ from: values.content.from, to: values.content.from + values.content.text.length }] : [];
   });
 }
 
 export const CLASSES = ["names", "numbers", "keywords", "punctuation"];
-/** A token's class as the figures by class name it, null for a path: `syntax` is keywords and punctuation. */
-const classNamed = (name, text) => ({ word: "names", number: "numbers", syntax: KEYWORDS.has(text.trim()) ? "keywords" : "punctuation" })[name] ?? null;
+/** A token's class as the figures by class name it, null for a path and white space: `syntax` is keywords and punctuation. */
+const classNamed = (name, text, { keywords }) => ({ word: "names", number: "numbers", syntax: keywords.has(text.trim()) ? "keywords" : "punctuation" })[name] ?? null;
 
 /** The largest entropy and surprisal of some tokens. */
 const largest = (tokens) => ({ entropy: Math.max(...tokens.map(({ entropy }) => entropy)), surprisal: Math.max(...tokens.map(({ logprob }) => -logprob)) });
+const said = ({ bytes = [] }) => Buffer.from(bytes).toString();
+/** What an output shows of a token: its text, its values, and the text of the model's favourite in its place. */
+export const shown = (token) => ({ text: said(token), entropy: token.entropy, surprisal: -token.logprob || 0, rank: token.rank, favourite: token.top?.length ? said(token.top[0]) : null });
 
 /**
- * The whole writes of the game in a run, in order: `{request, lines}`, each line with the figures of its tokens, all of
- * them and by class, and its place as a share of the lines. A token
- * belongs to the line of its first visible character and one without is not scored; from the token that completes `//`
- * on, a line's tokens are dropped.
+ * The whole writes of the task's file in a run, in order: `{request, content, text, from, to, tokens, starts}`. `text` has
+ * one character for each byte of the joined tokens, so that a place in it is a place in the bytes, and the file is what
+ * it holds between `from` and `to`.
+ */
+const contentsOf = (run) => run.requests.filter((request) => writesTheGame(request, run)).flatMap((request) => {
+  const tokens = generatedWithTop(request).filter(({ phase }) => phase === "tool_call");
+  if (!tokens.length) return [];
+  const { bytes, starts } = joinTokens(tokens);
+  const text = bytes.toString("latin1");
+  return contentsIn(text, run.task).map(({ from, to }) => ({ request: request.n, content: bytes.subarray(from, to).toString(), text, from, to, tokens, starts }));
+});
+
+/**
+ * The tokens of a write, each with its `at`, its `line` from 0, its `class`, and whether it is `scored`. A token belongs to
+ * the line of its first visible character. One without is not scored, and nor are those of a line from the token that
+ * completes the mark of a comment on.
+ */
+function placedIn({ text, from, to, tokens, starts }, language) {
+  const known = languageOf(language);
+  const classes = classesOf(tokens, language);
+  const written = [];
+  let line = 0;
+  let begins = from;
+  let counted = from;
+  return tokens.flatMap((token, index) => {
+    const own = text.slice(starts[index], starts[index + 1]);
+    const visible = own.search(/\S/);
+    const at = starts[index] + Math.max(0, visible);
+    if (at < from || at >= to) return [];
+    for (; counted < at; counted++) {
+      if (text[counted] !== "\n") continue;
+      line++;
+      begins = counted + 1;
+    }
+    const place = { ...token, at, line, class: classNamed(classes[index], own, known), scored: false };
+    if (visible < 0) return [place];
+    written[line] = (written[line] ?? "") + own.slice(visible);
+    // Whether a `#` begins a comment hangs on the white space before it, which `written` lacks.
+    const commented = known.tail === "#" ? HASH.test(text.slice(begins, starts[index + 1]).split("\n")[0]) : written[line].includes(known.tail);
+    return [{ ...place, scored: !commented }];
+  });
+}
+
+/**
+ * The whole writes of the task's file in a run, in order: `{request, lines}`, each line with the figures of its scored
+ * tokens, all of them and by class, its place as a share of the lines, and its token of largest entropy as `peak`.
  */
 export function writesOf(run) {
-  return run.requests.filter((request) => writesTheGame(request, run)).flatMap((request) => {
-    const tokens = generatedWithTop(request).filter(({ phase }) => phase === "tool_call");
-    if (!tokens.length) return [];
-    const joined = joinTokens(tokens);
-    // One character for each byte, so that a place in the text is a place in the bytes.
-    const text = joined.bytes.toString("latin1");
-    const classes = classesOf(tokens).map((name, index) => classNamed(name, text.slice(joined.starts[index], joined.starts[index + 1])));
-    return contentsIn(text).map(({ from, to }) => {
-      const lines = linesOfText(joined.bytes.subarray(from, to).toString());
-      const own = lines.map(() => ({ tokens: [], written: "" }));
-      let line = 0;
-      let counted = from;
-      tokens.forEach((token, index) => {
-        const visible = text.slice(joined.starts[index], joined.starts[index + 1]).search(/\S/);
-        const at = joined.starts[index] + visible;
-        if (visible < 0 || at < from || at >= to) return;
-        for (; counted < at; counted++) if (text[counted] === "\n") line++;
-        const place = own[line];
-        place.written += text.slice(at, joined.starts[index + 1]);
-        if (!place.written.includes("//")) place.tokens.push({ ...token, class: classes[index] });
-      });
-      return {
-        request: request.n,
-        lines: lines.map((one, index) => {
-          const scored = own[index].tokens;
-          return {
-            ...one, place: one.number / lines.length, tokens: scored.length, ...largest(scored),
-            classes: Object.fromEntries(CLASSES.filter((name) => scored.some((token) => token.class === name)).map((name) => [name, largest(scored.filter((token) => token.class === name))])),
-            off_favourite: scored.some(({ rank }) => rank > 1), impossible: scored.some((token) => checkGenerated(token).length > 0),
-          };
-        }),
-      };
-    });
+  const { language } = run.task;
+  return contentsOf(run).map((write) => {
+    const lines = linesOfText(write.content, language);
+    const own = lines.map(() => []);
+    for (const token of placedIn(write, language)) if (token.scored) own[token.line].push(token);
+    return {
+      request: write.request,
+      lines: lines.map((one, index) => {
+        const scored = own[index];
+        return {
+          ...one, place: one.number / lines.length, tokens: scored.length, ...largest(scored),
+          classes: Object.fromEntries(CLASSES.filter((name) => scored.some((token) => token.class === name)).map((name) => [name, largest(scored.filter((token) => token.class === name))])),
+          off_favourite: scored.some(({ rank }) => rank > 1), impossible: scored.some((token) => checkGenerated(token).length > 0),
+          peak: scored.length ? shown(scored.reduce((best, token) => (token.entropy > best.entropy ? token : best))) : null,
+        };
+      }),
+    };
   });
 }
 

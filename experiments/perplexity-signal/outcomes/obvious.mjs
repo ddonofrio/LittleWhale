@@ -4,8 +4,9 @@ import { basename } from "node:path";
 import { beginning, hasTool, inCopy, inOrder, runProgram, sameOutput } from "./programs.mjs";
 
 const fizzbuzz = Array.from({ length: 100 }, (_, i) => `${(i + 1) % 3 ? "" : "Fizz"}${(i + 1) % 5 ? "" : "Buzz"}` || String(i + 1));
-/** What each program prints, by the first part of its task's code. */
 const EXPECTED = { hello: "Hello, World!\n", fizzbuzz: `${fizzbuzz.join("\n")}\n` };
+/** What the program of a task prints, by the first part of the task's code. */
+export const expectedOf = (code) => EXPECTED[code.split("-")[0]];
 
 /** How a file of each language is built, where it needs it, and run. `program` is what a build makes. */
 const LANGUAGES = {
@@ -42,7 +43,7 @@ export async function checkObvious(path, { code, language }, limits = LIMITS) {
     const [command, ...args] = run(file);
     const { stdout, stderr, status, signal, timeout } = await runProgram(command, args, { cwd, limit: limits.run });
     if (notBuilt?.test(stderr)) return failedBuild(stderr);
-    const good = !timeout && sameOutput(stdout, EXPECTED[code.split("-")[0]]);
+    const good = !timeout && sameOutput(stdout, expectedOf(code));
     return { failed: timeout ? ["timeout"] : good ? [] : ["output"], notes: good ? {} : { status, signal, printed: beginning(stdout), said: beginning(stderr) } };
   });
 }

@@ -1,10 +1,16 @@
 // Step 1 of the procedure: what an annotator may see of a run, and nothing else. The bundle is built from named fields
-// (message contents, tool names, the bytes of the generated tokens as text), never by copying a record.
+// (message contents, tool names, the bytes of the generated tokens as text), never by copying a record. With --outcomes
+// it makes the other bundle, for the annotators of the lines: the prompt, the file, and what the check found.
 
-import { cpSync, existsSync, lstatSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { expectedOf } from "../outcomes/obvious.mjs";
+import { PROGRAMS } from "../outcomes/zib/check.mjs";
 import { TYPES } from "./events.mjs";
-import { contentText, generatedOf, joinTokens, newMessages, openBatch, replyFromResponse, requestFolder, runScript, segmentsOf, toolOf, write } from "./records.mjs";
+import { copyOf, failedOf, ruledOf } from "./line-marks.mjs";
+import { openTask, optionsOf } from "./options.mjs";
+import { contentText, generatedOf, joinTokens, newMessages, openBatch, parametersOf, replyFromResponse, requestFolder, runScript, segmentsOf, toolOf, write } from "./records.mjs";
+import { readOutcomes } from "./whole-runs.mjs";
 
 /**
  * The blocks of text of a request, in order: the messages it adds to its conversation, then its reply by phase. The id
@@ -74,6 +80,41 @@ export function writeBundle(run, folder) {
   if (existsSync(files)) cpSync(files, join(folder, "files"), { recursive: true, filter: (source) => !lstatSync(source).isSymbolicLink() });
 }
 
-await runScript(import.meta.url, "<batch> <bundle folder>", 2, (batch, folder) => {
-  for (const run of openBatch(batch)) writeBundle(run, join(folder, run.name));
+/** What a check found, for an annotator: its line with the failing cases beside their expected output. */
+function foundOf(task, { machine_lines: _, notes = {}, ...outcome }) {
+  const wrong = (notes.wrong ?? []).map(({ program: name, ...rest }) => {
+    const { path, expected } = PROGRAMS.find((program) => program.name === name);
+    return { case: name, program: readFileSync(path, "utf8"), expected, ...rest };
+  });
+  const more = task.check === "zib" ? { wrong } : task.check === "output" && outcome.failed.includes("output") ? { expected: expectedOf(task.code), ...notes } : notes;
+  return { ...outcome, notes: more };
+}
+
+/** Text of several lines as a list of them, which a reader of JSON can follow. */
+const inLines = (_, value) => (typeof value === "string" && value.includes("\n") ? value.replace(/\n$/, "").split("\n") : value);
+
+/** Writes what the annotators of a run's lines are given into a folder that does not exist yet: text and no value. */
+export function writeLineBundle(run, outcome, folder) {
+  if (existsSync(folder)) throw new Error(`${folder} exists already`);
+  const text = readFileSync(join(run.folder, "environment", run.task.file), "utf8");
+  const lines = text.split("\n");
+  const width = String(lines.length).length;
+  write(join(folder, "prompt.txt"), `${run.task.prompt}\n`);
+  write(join(folder, copyOf(run)), text);
+  write(join(folder, `${run.name}.numbered.txt`), lines.map((line, index) => `${String(index + 1).padStart(width)}  ${line}\n`).join(""));
+  write(join(folder, "found.json"), `${JSON.stringify(foundOf(run.task, outcome), inLines, 2)}\n`);
+  copyFileSync(new URL("HOW-TO-MARK-LINES.md", import.meta.url), join(folder, "HOW-TO-MARK-LINES.md"));
+}
+
+await runScript(import.meta.url, "[--task <code>] [--outcomes <outcomes.jsonl>] <batch> <bundle folder>", 2, (...args) => {
+  const { rest, options } = optionsOf(args, ["task", "outcomes"]);
+  const { places: [batch, folder] } = parametersOf(rest, {});
+  // The bundle of the conversations is the same for every task, so it opens a batch of any.
+  if (!options.outcomes) {
+    for (const run of (options.task ? openTask(batch, options.task).runs : openBatch(batch))) writeBundle(run, join(folder, run.name));
+    return;
+  }
+  const { runs } = openTask(batch, options.task);
+  const batches = [{ runs, outcomes: readOutcomes(options.outcomes, runs) }];
+  for (const run of new Set([...failedOf(batches), ...ruledOf(batches)])) writeLineBundle(run, batches[0].outcomes.get(run.name), join(folder, run.name));
 });

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { TASKS, taskOf } from "./tasks.mjs";
+import { PROGRAMS } from "../outcomes/zib/check.mjs";
+import { TASKS, rulesOf, taskOf } from "./tasks.mjs";
 
 /** The file and the SHA-256 of the prompt of each task. Runs are comparable only while a prompt keeps every byte. */
 const FIXED = {
@@ -32,4 +33,9 @@ test("every task asks for its file with the very text that was fixed", () => {
 test("a task is found by its code, and a code that does not exist is refused with those that do", () => {
   assert.deepEqual([taskOf("zib").file, taskOf("hello-java").language, taskOf("bqueue").check], ["zib.py", "java", "bqueue"]);
   assert.throws(() => taskOf("Write hello.html"), /no task Write hello\.html\. The tasks are pong, hello-python/);
+});
+
+test("the rules of a task to be marked are those that its check names, and a task without any has none", () => {
+  assert.deepEqual(rulesOf("zib"), [...new Set(PROGRAMS.flatMap(({ rules }) => rules))].sort());
+  assert.deepEqual(rulesOf("bqueue"), []);
 });

@@ -37,3 +37,10 @@ export function taskOf(code) {
   if (!task) throw new Error(`There is no task ${code}. The tasks are ${TASKS.map((one) => one.code).join(", ")}`);
   return task;
 }
+
+/**
+ * The rules of a task that go against habit, by the codes its check names them with, in the order of the prompt. An
+ * annotator marks where a program decides each. They are kept apart from the task, which a manifest holds as it was sent.
+ */
+const RULES = { zib: ["R1", "R2", "R3", "R4", "R5", "R6"] };
+export const rulesOf = (code) => RULES[code] ?? [];

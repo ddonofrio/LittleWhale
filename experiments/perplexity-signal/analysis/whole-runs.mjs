@@ -8,7 +8,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { LOOKS, TOO_FEW, VERDICT, drawAgain, groupsOf, verdictOfLook } from "./looks.mjs";
-import { callsFromResponse, generatedOf, generatedWithTop, openBatch, parametersOf, readLines, runScript, writeJson, writeLines } from "./records.mjs";
+import { openTask, optionsOf, taskAbout } from "./options.mjs";
+import { callsFromResponse, generatedOf, generatedWithTop, parametersOf, readLines, runScript, writeJson, writeLines } from "./records.mjs";
 import { SIGNALS, annotate, summary } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
 import { matchedAuc, percentileInterval, permutationP, random, sampleWithout } from "./stats.mjs";
@@ -16,7 +17,6 @@ import { matchedAuc, percentileInterval, permutationP, random, sampleWithout } f
 /** The parameters of these looks, each with the default the other looks have. */
 export const WHOLE_RUNS = { quantile: LOOKS.quantile, seed: LOOKS.seed, bootstrap: LOOKS.bootstrap, permutations: LOOKS.permutations };
 
-export const FILE = "pong.html";
 const NAMES = ["surprisal", "entropy"];
 const ANSWERS = ["yes", "no", "unknown"];
 
@@ -74,15 +74,21 @@ function callsSentBack(request, run) {
 }
 
 /**
- * Whether a request's reply holds a whole call that writes the game: one that gives a path ending in the file's name
- * and the file's `content`. So a call that reads, edits or presents the file is none, and nor is one that was cut. A
- * reply whose stream holds no call at all is judged by the calls that the harness carried out for it, when `run` is given.
+ * Whether a path is that of a task's file. For Pong any path that ends in the name is, which was fixed before its batches
+ * were read; for the others the file has that very name, so that `test_zib.py` is not taken for `zib.py`.
+ */
+export const isFileOf = ({ code, file }, path) => path.endsWith(file) && (code === "pong" || /(?:^|[\\/])$/.test(path.slice(0, -file.length)));
+
+/**
+ * Whether a request's reply holds a whole call that writes the file of the run's task, the game of Pong: one that gives
+ * the file's path and its `content`. So a call that reads, edits or presents the file is none, and nor is one that was
+ * cut. A reply whose stream holds no call at all is judged by the calls that the harness carried out for it.
  */
 export function writesTheGame(request, run) {
   const own = callsOf(request);
-  return (own.length || !run ? own : callsSentBack(request, run)).some(({ args }) => {
+  return (own.length ? own : callsSentBack(request, run)).some(({ args }) => {
     const { file_path: filePath, path = filePath, content } = args ?? {};
-    return typeof path === "string" && path.endsWith(FILE) && typeof content === "string";
+    return typeof path === "string" && isFileOf(run.task, path) && typeof content === "string";
   });
 }
 
@@ -209,20 +215,21 @@ export function judgeRuns(scores, parameters = WHOLE_RUNS) {
 
 const figure = ({ auc, interval }) => `${auc.toFixed(3)} [${interval.map((value) => value.toFixed(3)).join(", ")}]`;
 
-await runScript(import.meta.url, "<output folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 3, (...args) => {
-  const { places: [folder, ...pairs], parameters } = parametersOf(args, WHOLE_RUNS);
+await runScript(import.meta.url, "[--task <code>] <output folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 3, (...args) => {
+  const { rest, options } = optionsOf(args, ["task"]);
+  const { places: [folder, ...pairs], parameters } = parametersOf(rest, WHOLE_RUNS);
   if (!pairs.length || pairs.length % 2) throw new Error("Give each batch with its outcomes file after it");
   const batches = Array.from({ length: pairs.length / 2 }, (_, index) => {
     const [path, file] = pairs.slice(index * 2, index * 2 + 2);
-    const runs = openBatch(path);
+    const { runs, task } = openTask(path, options.task);
     // The digest fixes the outcomes that were read, as the freeze does for the markings of the other looks.
-    return { batch: basename(resolve(path)), file: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs, outcomes: readOutcomes(file, runs) };
+    return { batch: basename(resolve(path)), task, file: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs, outcomes: readOutcomes(file, runs) };
   });
   const scores = scoreRuns(batches, parameters);
   const looks = judgeRuns(scores, parameters);
   // Names and not whole paths, which would tell the user of the computer.
   const read = batches.map(({ batch, file, sha256, runs }) => ({ batch, outcomes: file, sha256, runs: runs.length }));
-  writeJson(join(folder, "whole-runs.json"), { looks, batches: read, thresholds: VERDICT, parameters });
+  writeJson(join(folder, "whole-runs.json"), { ...taskAbout(batches[0].task), looks, batches: read, thresholds: VERDICT, parameters });
   writeLines(join(folder, "whole-runs.scores.jsonl"), scores);
   for (const { look, verdict, events, controls, signals, baseline, left_out: leftOut } of looks) {
     const [failing, others] = WHOLE_RUN_LOOKS[look].sides;

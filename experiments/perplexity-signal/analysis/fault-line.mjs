@@ -1,17 +1,18 @@
 // The looks at the line of the fault, fixed after the first recorded runs were explored and before any value of the batch
 // they judge was read: in a game that fails, is the model less sure somewhere in the line that holds the fault than in
 // other lines? T1 compares that line with the unmarked lines of the same kind and a like length of the same write, and T2
-// with the most similar line of each game that passes. The score is the line's largest entropy, and the unit is the game.
+// with the most similar line of each game that passes. The score is the line's largest entropy, and the unit is the game:
+// with --task, the program of that task.
 
 import { basename, join, resolve } from "node:path";
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { CLASSES, bestLike, linesOfText, writesOf } from "./code-lines.mjs";
-import { batchesOf, countsOf, readLineMarks } from "./line-marks.mjs";
+import { batchesOf, batchesRead, countsOf, failedOf, isLine, readLineMarks, trimmedLines } from "./line-marks.mjs";
 import { LOOKS, TOO_FEW, VERDICT, groupsOf, verdictOfLook } from "./looks.mjs";
+import { optionsOf, taskAbout } from "./options.mjs";
 import { parametersOf, runScript, writeJson, writeLines } from "./records.mjs";
 import { mean, percentileInterval, permutationP, random, sampleWithout } from "./stats.mjs";
-import { FILE, classOf } from "./whole-runs.mjs";
+import { classOf } from "./whole-runs.mjs";
 
 /** `mended` names the games, by number, that pass once their marked lines are changed; they get T1 apart. */
 export const FAULT_LINE = { like_length: 1.5, least_controls: 3, likeness: 0.6, least_passed: 10, least_games: 20, mended: [], seed: LOOKS.seed, bootstrap: LOOKS.bootstrap, permutations: LOOKS.permutations };
@@ -36,16 +37,16 @@ export function areaAmong(score, controls, weights = null) {
 }
 
 /** The line of a write that holds the text, the nearest to `number` and the first of two as near; undefined when none does. */
-const holding = (lines, text, number) => lines.filter((line) => line.text === text).sort((a, b) => Math.abs(a.number - number) - Math.abs(b.number - number) || a.number - b.number)[0];
+export const holding = (lines, text, number) => lines.filter((line) => line.text === text).sort((a, b) => Math.abs(a.number - number) - Math.abs(b.number - number) || a.number - b.number)[0];
 /** Where a line was first written: the first whole write that holds its text, and its line there. */
-function firstWritten(writes, text, number) {
+export function firstWritten(writes, text, number) {
   for (const write of writes) {
     const line = holding(write.lines, text, number);
     if (line) return { write, line };
   }
   return null;
 }
-const usable = (line) => line.code && line.tokens > 0 && !line.impossible;
+export const usable = (line) => line.code && line.tokens > 0 && !line.impossible;
 const valuesOf = ({ number, place, tokens, entropy, surprisal, off_favourite, classes }) => ({ number, place, tokens, entropy, surprisal, off_favourite, classes });
 
 /** The most similar line of each passed game to a text, scored where that game first wrote it; a game without one is absent. */
@@ -55,6 +56,12 @@ function alikeIn(passed, like, parameters) {
     const line = best && firstWritten(writes, best.text, best.number)?.line;
     return line && usable(line) ? [{ run, ...valuesOf(line) }] : [];
   });
+}
+
+/** The other lines of a write that a line is compared with in T1: of its kind, and with a like number of tokens. */
+export function likeLines(line, others, parameters) {
+  const kind = others.filter((other) => other.kind === line.kind);
+  return { kind, near: kind.filter((other) => Math.max(other.tokens, line.tokens) <= parameters.like_length * Math.min(other.tokens, line.tokens)) };
 }
 
 /** The events of one list of marked lines: where each was written, its values, and its controls in both looks. */
@@ -78,8 +85,7 @@ function eventsOf(mark, lines, numbers, writes, excluded, alike, parameters) {
     }
     if (events.some((event) => event.write === write && event.written_at === line.number)) continue;
     const others = write.lines.filter((other) => usable(other) && !excluded.get(write).has(other.number));
-    const kind = others.filter((other) => other.kind === line.kind);
-    const near = kind.filter((other) => Math.max(other.tokens, line.tokens) <= parameters.like_length * Math.min(other.tokens, line.tokens));
+    const { kind, near } = likeLines(line, others, parameters);
     const passed = alike(line.like);
     const controlled = (controls, least, reason) => ({ left_out: controls.length < least ? reason : null, controls: controls.map(valuesOf) });
     events.push({
@@ -93,6 +99,22 @@ function eventsOf(mark, lines, numbers, writes, excluded, alike, parameters) {
   return { events, left_out: leftOut };
 }
 
+/**
+ * The lines that the check of a task took from a compiler or a sanitizer, as marks by run in the place of an annotator's.
+ * Their numbers are of the file as the run left it.
+ */
+export function machineMarks(batches) {
+  const outcomes = new Map(batches.flatMap((batch) => [...batch.outcomes]));
+  return new Map(failedOf(batches).map((run) => {
+    const lines = trimmedLines(readFileSync(join(run.folder, "environment", run.task.file), "utf8"));
+    const { machine_lines: named } = outcomes.get(run.name);
+    if (!Array.isArray(named)) throw new Error(`The outcome of ${run.name} has no machine_lines: its task has no such check`);
+    const strange = named.filter((line) => !isLine(line, lines.length));
+    if (strange.length) throw new Error(`${run.name}: line ${strange.join(", ")} is not in a file of ${lines.length} lines`);
+    return [run.name, { lines, a: { all: new Set(named), sure: new Set(named), missing: new Set() }, b: null }];
+  }));
+}
+
 /** Every failed game with the events of each annotator, and the lines of its write that the figures beside the looks need. */
 export function scoreGames(batches, marks, parameters = FAULT_LINE) {
   const seen = new Set();
@@ -102,7 +124,7 @@ export function scoreGames(batches, marks, parameters = FAULT_LINE) {
     return { batch: batch ?? basename(resolve(path)), run, name: classOf(outcomes.get(run.name)) };
   }));
   const passed = classed.filter(({ name }) => name === "passed").map(({ run }) => ({
-    run: run.name, lines: linesOfText(readFileSync(join(run.folder, "environment", FILE), "utf8")).filter(({ code }) => code), writes: writesOf(run),
+    run: run.name, lines: linesOfText(readFileSync(join(run.folder, "environment", run.task.file), "utf8"), run.task.language).filter(({ code }) => code), writes: writesOf(run),
   }));
   const known = new Map();
   const alike = (like) => {
@@ -139,14 +161,14 @@ export function scoreGames(batches, marks, parameters = FAULT_LINE) {
   return { games, passed: passed.map(({ run }) => run) };
 }
 
-const byGame = (items, value) => [...Map.groupBy(items, ({ run }) => run).values()].map((own) => mean(own.map(value).filter((one) => one !== null))).filter((one) => one !== null);
+export const byGame = (items, value) => [...Map.groupBy(items, ({ run }) => run).values()].map((own) => mean(own.map(value).filter((one) => one !== null))).filter((one) => one !== null);
 
 /**
  * The figures of a comparison over its items `{run, score, controls}`: the area of an item, the mean over a game's, and
  * the mean over the games. The interval draws the games again and, where the controls are of other games (`owners`, the
  * names of those games), them too. The permutation draws each event's line among itself and its controls.
  */
-function figuresOf(items, purpose, parameters, owners = null) {
+export function figuresOf(items, purpose, parameters, owners = null) {
   if (!items.length) return null;
   const overall = (value) => mean(byGame(items, value));
   const areas = new Map(items.map((item) => [item, areaAmong(item.score, item.controls)]));
@@ -270,18 +292,45 @@ export function judge({ games, passed }, parameters = FAULT_LINE) {
   return { looks, draws, top_fifth: topFifth, pooled };
 }
 
+/**
+ * What can be read of few programs, and no look itself: for each signal the failed programs that have an event among the
+ * fifth of their lines of code with the largest values, how many have an event there or elsewhere, and how many would
+ * hold one by chance if each had one event; and for T1 the area of each program, with the mean over them only when there
+ * are `least_games`.
+ */
+export function explore({ games }, { top_fifth: topFifth, looks: [T1] }, parameters = FAULT_LINE) {
+  const withEvents = games.filter(({ code }) => code.some(({ event }) => event));
+  const share = mean(withEvents.map(({ code }) => Math.ceil(code.length / 5) / code.length));
+  const sides = Object.fromEntries(SIGNALS.map((signal) => [signal, itemsOf(games, (game) => game.a.events, "T1", signal)]));
+  const entered = [...new Set(sides.entropy.map(({ run }) => run))];
+  const enough = entered.length >= parameters.least_games;
+  const areaOf = (signal, run) => mean(sides[signal].filter((item) => item.run === run).map((item) => areaAmong(item.score, item.controls)));
+  return {
+    failed: games.length, with_an_event: withEvents.length, share_of_lines: share,
+    top_fifth: Object.fromEntries(SIGNALS.map((signal) => [signal, { hits: topFifth[signal].hits, by_chance: share === null ? 0 : share * withEvents.length }])),
+    T1: {
+      programs: entered.length, ...(enough ? {} : { reason: `fewer than ${parameters.least_games} programs` }),
+      ...Object.fromEntries(SIGNALS.map((signal) => [signal, { area: enough ? (T1.signals[signal] ?? T1.beside[signal]).auc : null, interval: enough ? (T1.signals[signal] ?? T1.beside[signal]).interval : null }])),
+      by_program: entered.map((run) => ({ run, lines: sides.entropy.filter((item) => item.run === run).length, ...Object.fromEntries(SIGNALS.map((signal) => [signal, areaOf(signal, run)])) })),
+    },
+  };
+}
+
 const number = (value) => value.toFixed(3);
 const figure = ({ auc, interval }) => `${number(auc)} [${interval.map(number).join(", ")}]`;
 
-await runScript(import.meta.url, "<output folder> <marks folder> <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]", 4, (...args) => {
-  const { places: [folder, place, ...pairs], parameters } = parametersOf(args, FAULT_LINE);
-  const batches = batchesOf(pairs);
-  const { marks, freeze } = readLineMarks(batches, place);
+const USAGE = "[--task <code>] [--explore] <output folder> (<marks folder> | --machine) <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] [--parameter value ...]";
+await runScript(import.meta.url, USAGE, 4, (...args) => {
+  const { rest, options } = optionsOf(args, ["task"], ["machine", "explore"]);
+  const { places: [folder, ...places], parameters } = parametersOf(rest, FAULT_LINE);
+  const { task, batches } = batchesOf(options.machine ? places : places.slice(1), options);
+  // The outcomes file, whose digest is written below, holds the machine's lines: there is no folder to freeze.
+  const { marks, freeze } = options.machine ? { marks: machineMarks(batches), freeze: null } : readLineMarks(batches, places[0]);
   const scores = scoreGames(batches, marks, parameters);
   const result = judge(scores, parameters);
-  // Names and not whole paths, which would tell the user of the computer.
-  const read = batches.map(({ path, file, runs }) => ({ batch: basename(resolve(path)), outcomes: basename(file), sha256: createHash("sha256").update(readFileSync(file)).digest("hex"), runs: runs.length }));
-  writeJson(join(folder, "fault-line.json"), { ...result, marks: countsOf(marks), freeze, batches: read, passed_games: scores.passed.length, thresholds: { ...VERDICT, events: parameters.least_games }, parameters });
+  const explored = options.explore ? explore(scores, result, parameters) : null;
+  const more = { ...taskAbout(task), ...(options.machine ? { marked_by: "machine_lines" } : {}) };
+  writeJson(join(folder, "fault-line.json"), { ...more, ...result, ...(explored ? { explore: explored } : {}), marks: countsOf(marks), freeze, batches: batchesRead(batches), passed_games: scores.passed.length, thresholds: { ...VERDICT, events: parameters.least_games }, parameters });
   writeLines(join(folder, "fault-line.scores.jsonl"), scores.games);
   for (const { look, verdict, games, events, signals, beside, left_out: leftOut } of result.looks) {
     console.log(`${look} ${verdict} (${events} lines in ${games} games): ${signals.entropy ? `entropy ${figure(signals.entropy)} p=${signals.entropy.p.toFixed(4)}, groups ${Object.values(signals.entropy.by_group).map(number).join(" ")}` : "nothing to compare"}`);
@@ -296,4 +345,7 @@ await runScript(import.meta.url, "<output folder> <marks folder> <batch> <outcom
   for (const [signal, { games, events, lines, auc, interval }] of Object.entries(result.pooled)) if (auc !== null) console.log(`All lines of code of ${games} games pooled, ${events} events of ${lines}: ${signal} ${figure({ auc, interval })}`);
   if (result.draws) console.log(`Lines with a token that was not the favourite: ${number(result.draws.events)} of the events, ${number(result.draws.controls)} of their T1 controls, difference ${number(result.draws.difference)} [${result.draws.interval.map(number).join(", ")}] over ${result.draws.games} games`);
   for (const [signal, { games, hits, by_chance: chance }] of Object.entries(result.top_fifth)) console.log(`The fifth of the code lines with the largest ${signal} holds an event in ${hits} of ${games} games, ${chance.toFixed(1)} by chance`);
+  if (!explored) return;
+  for (const [signal, { hits, by_chance: chance }] of Object.entries(explored.top_fifth)) console.log(`Explored, ${signal}: ${hits} of the ${explored.with_an_event} failed programs with an event line (${explored.failed} failed) have one in the fifth of their code lines with the largest values, ${chance.toFixed(1)} by chance if each had one such line`);
+  for (const signal of SIGNALS) console.log(`Explored, T1 by ${signal}: ${explored.T1[signal].area === null ? explored.T1.reason : figure({ auc: explored.T1[signal].area, interval: explored.T1[signal].interval })}; ${explored.T1.by_program.map(({ run, [signal]: area }) => `${run} ${number(area)}`).join(", ")}`);
 });

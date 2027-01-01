@@ -3,6 +3,7 @@
 
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
+import { taskOf } from "../tasks/tasks.mjs";
 
 export const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 export const readLines = (file) => readFileSync(file, "utf8").split("\n").filter((line) => line.trim()).map((line) => JSON.parse(line));
@@ -16,15 +17,15 @@ export const writeLines = (file, values) => write(file, values.map((value) => `$
 
 export const requestFolder = (n) => String(n).padStart(4, "0");
 
-/** Every run of a batch, in the order of their numbers. */
-export function openBatch(folder) {
+/** Every run of a batch, in the order of their numbers, as runs of `task`: Pong, unless another is given. */
+export function openBatch(folder, task) {
   const names = readdirSync(folder).filter((name) => /^run-\d+$/.test(name));
   if (!names.length) throw new Error(`No run-N folder in ${folder}`);
-  return names.sort((a, b) => a.slice(4) - b.slice(4)).map((name) => openRun(join(folder, name)));
+  return names.sort((a, b) => a.slice(4) - b.slice(4)).map((name) => openRun(join(folder, name), task));
 }
 
-/** A run and its chat requests, each with the messages it sent, its parent, and the root of its conversation. */
-export function openRun(folder) {
+/** A run of a task and its chat requests, each with the messages it sent, its parent, and the root of its conversation. */
+export function openRun(folder, task = taskOf("pong")) {
   const requests = readLines(join(folder, "requests.jsonl"))
     .map((line) => ({ ...line, folder: join(folder, "requests", requestFolder(line.n)) }))
     .filter((request) => /chat\/completions$/.test(request.path.split("?")[0]) && existsSync(join(request.folder, "request.json")))
@@ -36,7 +37,7 @@ export function openRun(folder) {
     request.root = request.parent?.root ?? request;
     byNumber.set(request.n, request);
   }
-  return { name: basename(folder), folder, requests, byNumber };
+  return { name: basename(folder), folder, task, requests, byNumber };
 }
 
 const generatedCache = new WeakMap();

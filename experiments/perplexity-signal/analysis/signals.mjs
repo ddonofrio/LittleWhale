@@ -1,7 +1,9 @@
 // Step 2 of the procedure: the signals of each token and their summaries. A script, no model.
 
 import { join } from "node:path";
-import { generatedOf, joinTokens, locateMessages, newMessages, openBatch, parametersOf, promptOf, replayOf, runScript, segmentsOf, toolOf, writeJson, writeLines } from "./records.mjs";
+import { languageOf } from "./languages.mjs";
+import { openTask, optionsOf, taskAbout } from "./options.mjs";
+import { generatedOf, joinTokens, locateMessages, newMessages, parametersOf, promptOf, replayOf, runScript, segmentsOf, toolOf, writeJson, writeLines } from "./records.mjs";
 import { mean, median, quantile } from "./stats.mjs";
 
 /** The parameters the procedure leaves open, written into every output. Entropy and surprisal are in nats. */
@@ -15,16 +17,16 @@ export const SIGNALS = {
   low_run_quantile: 0.05, // ... this lowest share of the windows of the same run, agent and phase
 };
 
-export const KEYWORDS = new Set("async await break case catch class const continue default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield".split(" "));
 const TAGS = /<\/?(?:tool_call|think|function|parameter)\b[=>]?/g;
 /** Two names joined by a slash, or a file name with a known ending; not the slash of a closing tag. */
 const PATHS = /(?<![<\w./~-])[\w.~-]*(?:\/[\w.~-]+)+|\b[\w-]+\.(?:html|js|mjs|css|json|md|txt|py|ts|png|sh)\b/g;
 
 /**
  * The class of each token of a reply: `word` (identifier or string content), `number`, `path`, `syntax` (punctuation,
- * the tags of a call, and keywords inside a call) or `whitespace`.
+ * the tags of a call, and the language's keywords inside a call) or `whitespace`.
  */
-export function classesOf(tokens) {
+export function classesOf(tokens, language) {
+  const { keywords } = languageOf(language);
   const { bytes, starts } = joinTokens(tokens);
   const text = bytes.toString("latin1"); // one character per byte, so an offset is a byte
   const cover = (pattern) => {
@@ -40,7 +42,7 @@ export function classesOf(tokens) {
     if (!own.trim()) return own ? "whitespace" : "syntax";
     if (tags[core]) return "syntax";
     if (paths[core]) return "path";
-    if (/[A-Za-z_\x80-\xff]/.test(own)) return token.phase === "tool_call" && KEYWORDS.has(own.trim()) ? "syntax" : "word";
+    if (/[A-Za-z_\x80-\xff]/.test(own)) return token.phase === "tool_call" && keywords.has(own.trim()) ? "syntax" : "word";
     return /\d/.test(own) ? "number" : "syntax";
   });
 }
@@ -48,8 +50,8 @@ export function classesOf(tokens) {
 /** The two groups the procedure compares within: what the text is about, against syntax and whitespace. */
 export const groupOf = (name) => (name === "syntax" || name === "whitespace" ? "form" : "content");
 
-export function annotate(tokens, parameters) {
-  const classes = classesOf(tokens);
+export function annotate(tokens, parameters, language) {
+  const classes = classesOf(tokens, language);
   return tokens.map((token, i) => ({
     i, surprisal: -token.logprob || 0, entropy: token.entropy, margin: token.margin, rank: token.rank, phase: token.phase, class: classes[i], group: groupOf(classes[i]),
     doubt: token.entropy >= parameters.doubt_entropy, unlucky: token.entropy <= parameters.unlucky_entropy && token.rank > 1,
@@ -128,7 +130,7 @@ export const resultSummaries = (run, parameters) => toolResults(run).map(({ requ
 
 export function signalsOfRun(run, folder, parameters) {
   const out = (name) => join(folder, run.name, `${name}.jsonl`);
-  const replies = run.requests.map((request) => ({ request, rows: annotate(generatedOf(request), parameters) }));
+  const replies = run.requests.map((request) => ({ request, rows: annotate(generatedOf(request), parameters, run.task.language) }));
   const label = (request) => ({ request: request.n, agent: request.agent });
   const segments = replies.flatMap(({ request, rows }) => segmentsOf(rows).map((segment) => ({ request, phase: segment.phase, start: segment.start, rows: rows.slice(segment.start, segment.end) })));
 
@@ -145,8 +147,10 @@ export function signalsOfRun(run, folder, parameters) {
       runs.map((low) => ({ ...label(group[index].request), phase: group[index].phase, start: group[index].start + low.start, end: group[index].start + low.end, surprisal_mean: low.surprisal_mean })))));
 }
 
-await runScript(import.meta.url, "<batch> <signals folder> [--parameter value ...]", 2, (...args) => {
-  const { places: [batch, folder], parameters } = parametersOf(args, SIGNALS);
-  writeJson(join(folder, "parameters.json"), parameters);
-  for (const run of openBatch(batch)) signalsOfRun(run, folder, parameters);
+await runScript(import.meta.url, "[--task <code>] <batch> <signals folder> [--parameter value ...]", 2, (...args) => {
+  const { rest, options } = optionsOf(args, ["task"]);
+  const { places: [batch, folder], parameters } = parametersOf(rest, SIGNALS);
+  const { runs, task } = openTask(batch, options.task);
+  writeJson(join(folder, "parameters.json"), { ...taskAbout(task), ...parameters });
+  for (const run of runs) signalsOfRun(run, folder, parameters);
 });
