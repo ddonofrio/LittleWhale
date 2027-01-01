@@ -84,7 +84,7 @@ test("failed runs written with more uncertain tokens are visible", () => {
     assert.equal(signal.opposite_direction, false);
     assert.deepEqual(Object.keys(signal.by_group), ["run-1 to run-34", "run-35 to run-67", "run-68 to run-100"]);
   }
-  assert.equal(look.baseline.at_least_as_large_as_the_signals, false);
+  assert.equal(look.baseline.at_least_as_far_from_one_half_as_the_signals, false);
 });
 
 test("values that know nothing of the outcome are noise", () => {
@@ -105,11 +105,15 @@ test("length alone never makes the look visible, and the baseline says that it d
   assert.equal(look.verdict, NOISE);
   close(look.baseline.auc, 1);
   close(look.signals.entropy.auc, 0.5);
-  assert.equal(look.baseline.at_least_as_large_as_the_signals, true);
+  assert.deepEqual([look.baseline.at_least_as_far_from_one_half_as_the_signals, look.baseline.opposite_direction], [true, false]);
+  // Length tells as much when the failed runs are the shorter ones: the area is then as far below one half.
+  const shorter = judge(scoresOf(["shorter", writeMixed("shorter", 100, (failed) => new Array(failed ? 20 : 40).fill(1))]));
+  close(shorter.baseline.auc, 0);
+  assert.deepEqual([shorter.verdict, shorter.baseline.at_least_as_far_from_one_half_as_the_signals, shorter.baseline.opposite_direction], [NOISE, true, true]);
   // A signal that is as good is no better than the length, but the verdict is still the signals' own.
   const both = judge(scoresOf(["both", writeMixed("both", 100, (failed) => new Array(failed ? 40 : 20).fill(failed ? 2 : 1))]));
   assert.equal(both.verdict, VISIBLE);
-  assert.equal(both.baseline.at_least_as_large_as_the_signals, true);
+  assert.equal(both.baseline.at_least_as_far_from_one_half_as_the_signals, true);
 });
 
 test("the area counts each pair of a failed and a passed run once, a tie as one half", () => {

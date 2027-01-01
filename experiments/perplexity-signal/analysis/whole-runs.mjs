@@ -184,8 +184,12 @@ export function judgeSides(look, events, controls, parameters = WHOLE_RUNS) {
   const larger = Math.max(...NAMES.map((name) => signals[name].auc));
   return {
     verdict: verdictOfLook(events.length, signals), signals,
-    // Beside the signals, never among them: it takes no part in the verdict.
-    baseline: { name: "tokens", ...length, at_least_as_large_as_the_signals: length.auc >= larger - 1e-12 },
+    // Beside the signals, never among them: it takes no part in the verdict. Length that tells the two sides apart
+    // says as much when the events are the shorter ones, so its area is measured from one half in either direction.
+    baseline: {
+      name: "tokens", ...length, opposite_direction: length.auc <= 1 - VERDICT.auc,
+      at_least_as_far_from_one_half_as_the_signals: Math.abs(length.auc - 0.5) >= larger - 0.5 - 1e-12,
+    },
   };
 }
 
@@ -223,7 +227,7 @@ await runScript(import.meta.url, "<output folder> <batch> <outcomes.jsonl> [<bat
   for (const { look, verdict, events, controls, signals, baseline, left_out: leftOut } of looks) {
     const [failing, others] = WHOLE_RUN_LOOKS[look].sides;
     console.log(`${look} ${verdict} (${events} ${failing}, ${controls} ${others}): ${Object.entries(signals).map(([name, signal]) => `${name} ${figure(signal)} p=${signal.p.toFixed(4)}`).join("; ")}`);
-    if (baseline) console.log(`${look} baseline, the number of tokens: ${figure(baseline)}, ${baseline.at_least_as_large_as_the_signals ? "at least as large as" : "smaller than"} the signals`);
+    if (baseline) console.log(`${look} baseline, the number of tokens: ${figure(baseline)}, ${baseline.at_least_as_far_from_one_half_as_the_signals ? "at least as far from one half as" : "nearer to one half than"} the signals${baseline.auc < 0.5 ? ", with the events the shorter" : ""}`);
     console.log(`${look} left out: ${Object.entries(leftOut).map(([reason, count]) => `${reason} ${count}`).join(", ")}`);
   }
 });
