@@ -42,11 +42,12 @@ A run that fails is written down and the next one starts. When LWIE cannot be ha
 | `--minutes` | 120 | The time cap of a run |
 | `--context` | 32768 | The context LWIE has to serve. It is set on LWIE, when it loads the model (`-c 32768`); LittleWhale reads it from the model list, and the command refuses another one |
 | `--max-tokens` | 16384 | The reply limit the proxy adds |
-| `--thought` | `template` | `template`: LWIE leaves the thought in the text, ended by `</think>`, so Mini Coder runs on a copy of its harness whose agents have `reasoning.thoughtOpenedByTemplate` on. `apart`: LWIE gives it in `reasoning_content`, and the predefined harness is used |
+| `--thought` | `template` | `template`: LWIE leaves the thought in the text, ended by `</think>`, so Mini Coder runs on a copy of its harness whose agents have `reasoning.thoughtOpenedByTemplate` on. `apart`: LWIE gives it in `reasoning_content`, and the predefined harness is used, unless `--strict-tools` is given |
 | `--model` | the first listed | The model's ID |
 | `--lwie` | `http://127.0.0.1:8080` | LWIE's address, without `/v1` |
 | `--lwie-start`, `--lwie-stop`, `--lwie-info` | none | Shell lines: what starts LWIE with its model, what stops it, and what tells its settings for the manifest. They run in `--lwie-repo`, whose commit goes to the manifest |
 | `--lwie-wait`, `--lwie-silence` | 20, 90 | Minutes to wait for the model to be listed; seconds without a listed model after which a run is ended |
+| `--strict-tools` | what the preset says, `adaptive` | LittleWhale's own option [Declare tools strict](../../engine/features/strict-tools/README.md): `adaptive`, `on` or `off`. Given, Mini Coder runs on a copy of its harness with that value, for every agent and the planner, and the manifest says it as `settings.strictTools`. Another option than `--strict`, with which the proxy declares the tools strict whatever this one says |
 | `--without`, `--strict`, `--proxy-port` | none, off, any free one | The proxy's own |
 | `--ignore-check` | none | A check the probe does not insist on; repeat it for more |
 | `--littlewhale` | this repository | The LittleWhale to run |

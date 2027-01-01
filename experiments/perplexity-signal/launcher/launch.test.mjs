@@ -197,6 +197,27 @@ test("a task is chosen by its code, which decides the prompt sent and is written
   assert.throws(() => settingsOf(["--batch", "b", "--task", "Write a game"]), /no task Write a game/);
 });
 
+test("LittleWhale's strict tools are chosen for a batch, which keeps the choice, and without one nothing is set", async (t) => {
+  const { url } = await startFakeUpstream().then((server) => (t.after(() => server.close()), server));
+  const args = ["--lwie", url, "--thought", "apart", "--runs", "1", "--no-replay"];
+  const manifest = ({ batch }) => json(join(batch, "manifest.json"));
+  const plain = place(["answer"]);
+  await go(plain, args);
+  assert.ok(!("strictTools" in manifest(plain).settings), "a batch begun before the option was there goes on");
+  assert.equal(manifest(plain).littlewhale.harness_id, "h", "the predefined harness is used");
+  assert.match((await go(plain, [...args, "--strict-tools", "off"])).said, /begun with other settings/);
+  const off = place(["answer"]);
+  await go(off, [...args, "--strict-tools", "off"]);
+  assert.deepEqual([manifest(off).settings.strictTools, manifest(off).settings.strict, manifest(off).littlewhale.harness_id], ["off", false, "h2"]);
+  assert.match((await go(off, args)).said, /begun with other settings/);
+
+  const file = join(PLACE, "strict.json");
+  writeFileSync(file, '{"strict-tools":"on"}');
+  assert.equal(settingsOf(["--config", file, "--batch", "b"]).strictTools, "on");
+  assert.equal(settingsOf(["--config", file, "--batch", "b", "--strict-tools", "adaptive"]).strictTools, "adaptive");
+  for (const wrong of ["no", ""]) assert.throws(() => settingsOf(["--batch", "b", "--strict-tools", wrong]), /--strict-tools is adaptive, on or off/);
+});
+
 test("the command line wins over the file, and a setting that does not exist is refused", () => {
   const file = join(PLACE, "settings.json");
   writeFileSync(file, JSON.stringify({ runs: 5, minutes: 10, "lwie-repo": "." }));

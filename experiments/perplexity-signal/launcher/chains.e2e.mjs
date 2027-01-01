@@ -68,6 +68,21 @@ test("chain A: Mini Coder works through the proxy, and what LittleWhale sends is
   }
 });
 
+test("chain A: with --strict-tools off no agent's tool is declared strict, nor the planner's", { timeout: 180_000 }, async (t) => {
+  const batch = join(folder(t), "batch");
+  const settings = settingsOf(["--dry", "--batch", batch, "--runs", "1", "--minutes", "2", "--no-replay", "--strict-tools", "off"]);
+  assert.equal(await launch(settings, { signal: new AbortController().signal, say: () => {} }), 0, readFileSync(join(batch, "launcher.log"), "utf8"));
+  assert.equal(json(join(batch, "manifest.json")).settings.strictTools, "off");
+  const run = join(batch, "run-1");
+  const agents = readFileSync(join(run, "requests.jsonl"), "utf8").trim().split("\n").map((line) => JSON.parse(line).agent);
+  assert.deepEqual([...new Set(agents)], ["lead", "builder", "checker", "planner"]);
+  for (const n of readdirSync(join(run, "requests"))) {
+    const { tools } = json(join(run, "requests", n, "request.json"));
+    assert.ok(tools.length);
+    for (const { function: declared } of tools) assert.ok(!("strict" in declared), declared.name);
+  }
+});
+
 /** A home for LWIE's daemon with the test module's model, and the shell line that sets it. */
 function lwieHome(t, checkout, port) {
   const home = folder(t);

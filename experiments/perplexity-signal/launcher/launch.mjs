@@ -16,7 +16,7 @@ const number = (fallback) => ({ type: "string", fallback, number: true });
 const yes = { type: "boolean", fallback: false };
 const OPTIONS = {
   config: text(), batch: text(), dry: yes, runs: number(3), "first-run": number(1), task: text("pong"), minutes: number(120), context: number(32_768), "max-tokens": number(16_384),
-  model: text(), thought: text("template"), without: { ...text([]), multiple: true }, "ignore-check": { ...text([]), multiple: true }, "proxy-port": number(0), strict: yes,
+  model: text(), thought: text("template"), without: { ...text([]), multiple: true }, "ignore-check": { ...text([]), multiple: true }, "proxy-port": number(0), strict: yes, "strict-tools": text(),
   lwie: text("http://127.0.0.1:8080"), "lwie-repo": text(), "lwie-start": text(), "lwie-stop": text(), "lwie-info": text(), "lwie-wait": number(20), "lwie-silence": number(90),
   littlewhale: text(fileURLToPath(new URL("../../../", import.meta.url))), "probe-only": yes, "no-replay": yes, "last-only": yes,
 };
@@ -41,6 +41,9 @@ export function settingsOf(args) {
   if (!settings.batch) throw new Error("Give the folder of the batch with --batch");
   if (!(Number.isInteger(settings.firstRun) && settings.firstRun >= 1)) throw new Error("--first-run is the number of the first run, 1 or more");
   if (!["template", "apart"].includes(settings.thought)) throw new Error("--thought is template or apart");
+  // Left out when not given, so that a batch begun without it keeps its settings.
+  if (settings.strictTools === null) delete settings.strictTools;
+  else if (!["adaptive", "on", "off"].includes(settings.strictTools)) throw new Error(`--strict-tools is adaptive, on or off, not ${settings.strictTools || "empty"}`);
   settings.task = taskOf(settings.task);
   const strange = settings.without.filter((name) => !ADDITIONS.includes(name));
   if (strange.length) throw new Error(`--without does not know ${strange.join(", ")}. The names are ${ADDITIONS.join(", ")}`);

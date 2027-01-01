@@ -136,10 +136,10 @@ Open each `run-N/environment/pong.html` in a browser once. The analysis needs no
 
 ## 8. Other tasks
 
-The small programs, `zib` and `bqueue` are recorded with the command of step 5 and `--task <code>`, one batch for each task, one batch after another. `--first-run` gives every batch numbers of its own, since a run's number is its seed and the analysis takes no name twice:
+The small programs, `zib` and `bqueue` are recorded with the command of step 5 and `--task <code> --strict-tools off`, one batch for each task, one batch after another. `--strict-tools off` has LittleWhale declare no tool strict; a begun batch goes on only with the value it was begun with. `--first-run` gives every batch numbers of its own, since a run's number is its seed and the analysis takes no name twice:
 
 ```sh
-caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task hello-python --runs 5 --first-run 1001 --no-replay --batch ~/perplexity/hello-python
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task hello-python --strict-tools off --runs 5 --first-run 1001 --no-replay --batch ~/perplexity/hello-python
 node experiments/perplexity-signal/outcomes/check-task.mjs ~/perplexity/hello-python > ~/perplexity/hello-python.outcomes.jsonl
 ```
 
@@ -158,7 +158,7 @@ Everything after the check can be done away from the Mac. The example is `zib`; 
 
 ```sh
 A=experiments/perplexity-signal/analysis; B=~/perplexity/zib-1; W=~/perplexity/zib-1-work; mkdir -p $W
-caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task zib --runs 30 --first-run 2001 --no-replay --batch $B
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task zib --strict-tools off --runs 30 --first-run 2001 --no-replay --batch $B
 node experiments/perplexity-signal/outcomes/check-task.mjs $B > $W/outcomes.jsonl
 node $A/blind-bundle.mjs --task zib --outcomes $W/outcomes.jsonl $B $W/to-mark
 ```
@@ -189,7 +189,7 @@ Several batches of one task are given one after another, each with its outcomes.
 
 ## 10. A batch with strict tools
 
-LittleWhale declares its tools strict by itself, and goes on without when LWIE refuses them, so see first whether the batch is what it was meant to be:
+This step is not for a batch recorded with `--strict-tools off`. Without that option LittleWhale declares its tools strict by itself, and goes on without when LWIE refuses them, so see first whether the batch is what it was meant to be:
 
 ```sh
 node $A/strict-runs.mjs --write $W/not-strict.json $B

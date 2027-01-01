@@ -170,7 +170,7 @@ export class Batch {
     try {
       await control(recorder, "PUT", { folder, run: n, seed: n });
       littlewhale = await LittleWhale.start({ root: this.settings.littlewhale, home, log: join(folder, "littlewhale-server.log"), sleep: this.sleep });
-      const ready = await littlewhale.setUp({ baseURL: `${recorder.url}/v1`, modelId: model.id, context: model.context_length, thought: this.settings.thought });
+      const ready = await littlewhale.setUp({ baseURL: `${recorder.url}/v1`, modelId: model.id, context: model.context_length, thought: this.settings.thought, strictTools: this.settings.strictTools });
       describe(ready.about);
       const run = await littlewhale.launch({ ...ready, task: this.settings.task.prompt });
       project = run.folder;

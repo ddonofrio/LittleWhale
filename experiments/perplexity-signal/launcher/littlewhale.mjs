@@ -8,6 +8,7 @@ import { startProgram } from "./processes.mjs";
 /** The predefined workflow Mini Coder (workflows/littlewhale/mini-coder/). */
 export const MINI_CODER = "1e0a0140-0000-4000-8000-000000000001";
 const THOUGHT = "thoughtOpenedByTemplate";
+const STRICT = "strict-tools";
 
 export class LittleWhale {
   #program;
@@ -57,10 +58,11 @@ export class LittleWhale {
   /**
    * Sets up the provider at `baseURL` and Mini Coder on `modelId`. Checks that LittleWhale knows the model's context
    * and takes it to read text only, since both come from the model list and fail silently. With `thought` "template"
-   * the workflow runs on a copy of its harness whose agents know that the chat template opens the thought.
+   * the workflow runs on a copy of its harness whose agents know that the chat template opens the thought; with
+   * `strictTools` on a copy whose option of that name has the value given.
    * @returns {Promise<{workflowId: string, model: object, about: object}>}
    */
-  async setUp({ baseURL, modelId, context, thought }) {
+  async setUp({ baseURL, modelId, context, thought, strictTools }) {
     const provider = await this.api("POST", "/api/providers", { kind: "custom", name: "LWIE", baseURL, api: "openai" });
     const { vendors } = await this.api("GET", "/api/models");
     const [found] = vendors.flatMap(({ vendor, models }) =>
@@ -70,22 +72,24 @@ export class LittleWhale {
     if (contextWindow !== context) throw new Error(`LittleWhale takes the context to be ${contextWindow}, and LWIE says ${context}`);
     if (!Array.isArray(input) || input.includes("image")) throw new Error(`LittleWhale takes ${modelId} to see pictures (input ${JSON.stringify(input)}), which LWIE refuses`);
     const model = { providerId: provider.id, modelId, name: found.model.name, vendor: found.vendor, providerName: found.item.name, effort: null };
-    const { workflowId, harnessId } = await this.#workflow(thought);
+    const { workflowId, harnessId } = await this.#workflow({ thought, strictTools });
     return { workflowId, model, about: { workflow_id: workflowId, harness_id: harnessId, context_window: contextWindow, input, effort: found.item.effort ?? null } };
   }
 
-  async #workflow(thought) {
+  async #workflow({ thought, strictTools }) {
     const { workflows } = await this.api("GET", "/api/workflows");
     const { name, startId, nodes, edges } = workflows.find(({ id }) => id === MINI_CODER);
     const own = nodes.find(({ kind }) => kind === "harness").harnessId;
-    if (thought !== "template") return { workflowId: MINI_CODER, harnessId: own };
+    if (thought !== "template" && !strictTools) return { workflowId: MINI_CODER, harnessId: own };
     const [{ harnesses }, { swarms }] = [await this.api("GET", "/api/harnesses"), await this.api("GET", "/api/swarms")];
     const { id, builtin, ...harness } = harnesses.find((item) => item.id === own);
     const agents = swarms.filter((swarm) => harness.swarmIds.includes(swarm.id)).flatMap((swarm) => swarm.agents.map(({ agentId }) => agentId));
+    const options = strictTools ? { ...harness.options, [STRICT]: { ...harness.options[STRICT], strictTools } } : harness.options;
     const agentOptions = { ...harness.agentOptions };
-    for (const agent of agents) agentOptions[agent] = { ...agentOptions[agent], reasoning: { ...agentOptions[agent]?.reasoning, [THOUGHT]: true } };
-    const copy = await this.api("POST", "/api/harnesses", { ...harness, agentOptions });
-    if (!agents.length || !agents.every((agent) => copy.agentOptions[agent]?.reasoning?.[THOUGHT] === true)) throw new Error(`LittleWhale did not keep ${THOUGHT} for every agent of the copied harness`);
+    if (thought === "template") for (const agent of agents) agentOptions[agent] = { ...agentOptions[agent], reasoning: { ...agentOptions[agent]?.reasoning, [THOUGHT]: true } };
+    const copy = await this.api("POST", "/api/harnesses", { ...harness, options, agentOptions });
+    if (thought === "template" && (!agents.length || !agents.every((agent) => copy.agentOptions[agent]?.reasoning?.[THOUGHT] === true))) throw new Error(`LittleWhale did not keep ${THOUGHT} for every agent of the copied harness`);
+    if (strictTools && copy.options[STRICT]?.strictTools !== strictTools) throw new Error(`LittleWhale did not keep strictTools ${strictTools} for the copied harness`);
     const workflow = await this.api("POST", "/api/workflows", { name, startId, edges, nodes: nodes.map((node) => (node.kind === "harness" ? { ...node, harnessId: copy.id } : node)) });
     return { workflowId: workflow.id, harnessId: copy.id };
   }
