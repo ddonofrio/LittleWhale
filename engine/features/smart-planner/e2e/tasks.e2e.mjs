@@ -90,6 +90,24 @@ test("what the lead leaves reaches the user after its answer, and a task it bloc
   assert.match(reviewIn(plannerRequests(h)[1]), /1\. \[blocked\] One -> I need the key of the shop\.[\s\S]*Left for whoever gave it the work:\n- Which colour do you want\?/);
 });
 
+test("what an agent leaves again is kept once, and it is told to go on with its other tools; a task it blocks still ends", async (t) => {
+  covers(t, "smart-planner#left-once", "tool.leave_pending:repeated");
+  const leave = (item, blocks) => call("leave_pending", { item, blocks_task: blocks });
+  const h = await supervise(t, {
+    lead: [leave("Which colour?", false), leave("which  colour?", false), work(), leave("Which colour?", false), leave("WHICH COLOUR?", true), done("made"), say("Two is made.")],
+    planner: [plan(["One", "Two"]), letThrough()],
+  });
+  assert.equal((await h.send("Make two things.")).text, "Two is made.\n\nWaiting for you:\n- Which colour?\n\nNot finished:\n- One");
+  const told = toolResults(ownRequests(h).at(-1)).map((result) => result.text);
+  const again = "You have already left this, and once is enough: the user will read it with your answer. Use your other tools now to go on with";
+  assert.match(told[0], /^Noted; /);
+  assert.equal(told[1], `${again} the work you were given.`);
+  assert.equal(told[3], `${again} your current task: One.`);
+  assert.match(told[4], /^Left: One\.\nYour current task \(task 2 of 2\): Two\./);
+  assert.equal(records(h, "left").length, 1);
+  assert.equal(records(h, "plan").filter((record) => record.change.op === "leave").length, 1);
+});
+
 test("before there is a task, the task tools say to go on with the work", async (t) => {
   covers(t, "tool.task_done:no-task", "tool.task_cancel_request:no-task", "tool.task_change_request:no-task", "tool.leave_pending:no-task");
   const ask = "There is no task list yet: how you do the work you were given is yours to decide. Go on with it.";

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyOp, currentTask, emptyTree, isPlanned, leftItems, leftTasks, MAX_NOTES, openTasks, returnedTasks, servants, tasksBeyond, todosOf } from "./tree.mjs";
+import { applyOp, currentTask, emptyTree, isPlanned, leftAlready, leftItems, leftTasks, MAX_NOTES, openTasks, returnedTasks, servants, tasksBeyond, todosOf } from "./tree.mjs";
 
 /** The tree after operations on one agent, each at its place in time (1, 2, …) unless it says when. */
 const after = (...ops) => ops.reduce((tree, op, index) => applyOp(tree, { agent: "a", at: index + 1, ...op }), emptyTree());
@@ -69,6 +69,14 @@ test("what an agent leaves is given once: a delivery empties the list and marks 
   assert.deepEqual([before.agents.a.pending.map((item) => item.text), leftTasks(before.agents.a).map((task) => task.id)], [["a key"], [1]]);
   const node = applyOp(before, { op: "delivered", agent: "a", at: 9 }).agents.a;
   assert.deepEqual([node.pending, leftTasks(node), node.closed], [[], [], "delivered"]);
+});
+
+test("an item is already left when its text is the same but for case and spacing, until it is delivered; a task that went back is no item", () => {
+  const tree = after(open, tasks("One", "Two"), { op: "leave", text: "Which  colour?" }, { op: "return", tasks: [{ id: 2, title: "Two", text: "Two it" }] });
+  const { a } = tree.agents;
+  assert.equal(leftAlready(a, " which\ncolour? ")?.text, "Which  colour?");
+  for (const text of ["Which colours?", "Two it", "Two"]) assert.equal(leftAlready(a, text), null, text);
+  assert.equal(leftAlready(applyOp(tree, { op: "delivered", agent: "a", at: 9 }).agents.a, "Which colour?"), null);
 });
 
 test("the open tasks beyond a number are the last ones, but never the one the agent is on; ended ones do not count", () => {

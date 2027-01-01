@@ -63,7 +63,7 @@ export default {
       when: "the harness gives it a planner (smart-planner smartPlanner), which gives it the tool without its listing it",
       readOnly: true,
       // Before the planner wrote a task; how a small model uses them is seen in Mini Coder's own runs.
-      classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "no-task", on: "scripted" }],
+      classes: [VALID, { id: "invalid-arguments", on: "scripted" }, { id: "no-task", on: "scripted" }, ...(id === "leave_pending" ? [{ id: "repeated", on: "scripted" }] : [])],
     })),
   ],
   /**

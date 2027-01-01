@@ -66,6 +66,7 @@ test("a foreground launch returns the subagent's answer wrapped as a task, and t
     "subagents.subagentModel:empty",
     "subagents#description-lists-agents",
     "subagents#agent-shown-required",
+    "subagents#agent-shown-closed",
     "subagents#child-session-header",
   );
   const h = await harness(t, {
@@ -81,6 +82,7 @@ test("a foreground launch returns the subagent's answer wrapped as a task, and t
   assert.match(tool.function.description, /Available agent types and the tools they have access to:\n- coder: Fixes bugs\.\n- writer: Writer$/);
   assert.deepEqual(Object.keys(tool.function.parameters.properties).sort(), ["agent", "description", "name", "prompt", "task_id"]);
   assert.deepEqual(tool.function.parameters.required, ["prompt", "agent"]);
+  assert.deepEqual(tool.function.parameters.properties.agent.enum, ["coder", "writer"]);
   assert.equal(resultAt(h, 1), '<task id="coder-1" state="completed">\n<task_result>\nFixed it.\n</task_result>\n</task>');
   const [child] = h.requests("coder");
   assert.match(systemText(child), /You are the coder\./);
@@ -115,6 +117,19 @@ test("launching an agent the swarm does not list is refused, and no session star
   assert.match(resultAt(h, 1), /^Error: You cannot launch spy\. You can launch: coder\.$/);
   assert.equal(h.requests("spy").length, 0);
   assert.equal((await h.node.agents()).length, 1);
+});
+
+test("a launch that names an agent by its id, which the declaration does not list, goes to that agent", async (t) => {
+  covers(t, "subagents#agent-shown-closed");
+  const h = await harness(t, {
+    features: FEATURES,
+    agents: [{ tools: ["subagent"] }, { id: "c1", name: "Coder" }],
+    swarm: { subagents: { ...SUBAGENTS, agentIds: ["c1"] } },
+    script: { lead: [launch({ agent: "c1" }), say("Done.")], c1: [say("Fixed it.")] },
+  });
+  await h.send("Go.");
+  assert.deepEqual(h.requests()[0].body.tools.find((tool) => tool.function.name === "subagent").function.parameters.properties.agent.enum, ["coder"]);
+  assert.match(resultAt(h, 1), /^<task id="coder-1" state="completed">[\s\S]*Fixed it\./);
 });
 
 test("an agent launches only the agents its own definition names: the others are not listed to it, and a launch of one is refused", async (t) => {

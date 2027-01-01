@@ -52,6 +52,8 @@ export const TOOL_ANSWERS = {
   unanswered: (node) => `Your planner could not decide on it, so your task stays as it is. Go on with it.\n${currentText(node)}`,
   /** Something was left for the parent, and the agent goes on: with its task, or without a planner with its work. */
   noted: (node, task) => `Noted; ${giver(node)} will read it with your answer. Go on${task ? ` with your current task: ${task.title}` : " with the rest"}.`,
+  /** The same thing was left before: nothing is added, and the agent goes on with its work. */
+  alreadyLeft: (node, task) => `You have already left this, and once is enough: ${giver(node)} will read it with your answer. Use your other tools now to go on with ${task ? `your current task: ${task.title}` : "the work you were given"}.`,
 };
 
 /** Sent to an agent that answered with tasks open, the first time, by rule. */

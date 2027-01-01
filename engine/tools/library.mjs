@@ -164,10 +164,11 @@ export function sameText(received, library) {
  * @param {string} id
  * @param {{ name: string, description: string, parameters: any }[]} received  the tool in each request that had it
  * @param {{ path: string, tool: any, description: string | null } | undefined} entry  its library entry
- * @param {{ parameters?: boolean }} [compare]  `parameters: false` for a tool whose schema each call supplies
+ * @param {{ parameters?: boolean, closed?: string[] }} [compare]  `parameters: false` for a tool whose schema each call
+ *   supplies; `closed`: the parameters each run closes to its own values, which the library lists as a string
  * @returns {string[]}
  */
-export function differences(id, received, entry, { parameters = true } = {}) {
+export function differences(id, received, entry, { parameters = true, closed = [] } = {}) {
   if (!entry) return [`${id}: no library file has this id`];
   const found = new Set();
   const where = `${id} (${entry.path})`;
@@ -184,7 +185,8 @@ export function differences(id, received, entry, { parameters = true } = {}) {
         found.add(`${where}: the model's parameter ${parameter.name} is not in the library`);
         continue;
       }
-      if (own.type !== parameter.type) found.add(`${where}: ${parameter.name} is ${parameter.type} for the model, ${own.type} in the library`);
+      const open = closed.includes(parameter.name) && own.type === "string" && /^"/.test(parameter.type);
+      if (own.type !== parameter.type && !open) found.add(`${where}: ${parameter.name} is ${parameter.type} for the model, ${own.type} in the library`);
       if (Boolean(own.required) !== parameter.required) found.add(`${where}: ${parameter.name} is ${parameter.required ? "" : "not "}required for the model, ${own.required ? "" : "not "}in the library`);
       if (!sameText(parameter.description, own.description ?? "")) found.add(`${where}: ${parameter.name}'s description differs`);
     }

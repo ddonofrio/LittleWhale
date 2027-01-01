@@ -93,6 +93,21 @@ export function declaredRequired(definition, names) {
 }
 
 /**
+ * A tool definition whose declaration also closes a text parameter to the values given, so that a server that holds a
+ * model to its strict tools holds it to them. A call's arguments are checked as with `declaredRequired`, without the
+ * values, so one outside them still reaches the tool, whose refusal says which there are.
+ * @param {{ parameters: { properties?: Record<string, object> } }} definition
+ * @param {string} name  the parameter
+ * @param {string[]} values  none leaves it open
+ * @returns {object}
+ */
+export function declaredEnum(definition, name, values) {
+  if (!values.length) return definition;
+  const { properties = {} } = definition.parameters;
+  return { ...definition, parameters: { ...definition.parameters, properties: { ...properties, [name]: { ...properties[name], enum: values } } } };
+}
+
+/**
  * A launch's label: its description, or the first words of its prompt when it gives none.
  * @param {{ description?: string, prompt?: string }} args
  * @returns {string}
@@ -234,7 +249,8 @@ export async function apply(ctx, config) {
     let parameters = parametersOf(library.parameters);
     if (id === "subagent") {
       description = replaceAppendix(config.launchLimit ? description : withoutLaunchLimit(description), config.launchableText);
-      // The description lists the agents; a name outside it is refused with the swarm's reason rather than a schema error.
+      // The description lists the agents; a name outside it is refused with the swarm's reason rather than a schema error,
+      // so the schema a call is checked against does not close agent to them; only the declaration does.
       parameters = parametersOf(leftOutAllowed(library.parameters, SHOWN_REQUIRED), subagentParameters(config));
     }
     if (id === "set_model") description = withModels(description, config.models, config.models[0]?.id);
@@ -253,7 +269,7 @@ export async function apply(ctx, config) {
       },
     });
     ctx.tools.register(
-      id === "subagent" ? declaredRequired(definition, SHOWN_REQUIRED) : definition,
+      id === "subagent" ? declaredEnum(declaredRequired(definition, SHOWN_REQUIRED), "agent", config.launchable.map((entry) => entry.code)) : definition,
       LAUNCH_TOOLS.has(id) ? { when: ({ agent }) => subagents.depthOf(agent) < config.maxDepth } : {},
     );
   }
