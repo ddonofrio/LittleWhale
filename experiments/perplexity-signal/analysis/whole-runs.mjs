@@ -156,7 +156,7 @@ export function scoreRuns(batches, parameters) {
 const areaOf = (events, controls, score) => matchedAuc([{ events: events.map(score), controls: controls.map(score) }]);
 
 /** The verdict, the signals and the baseline of two lists of runs `{run, tokens, signals}`. The look's name seeds the draws. */
-export function judgeSides(look, events, controls, parameters = WHOLE_RUNS) {
+export function judgeSides(look, events, controls, parameters = WHOLE_RUNS, names = NAMES) {
   if (!events.length || !controls.length) return { verdict: TOO_FEW, signals: {}, baseline: null };
   const seeded = (purpose) => random(`${parameters.seed}:${look}:${purpose}`);
   const signalOf = (name) => (run) => run.signals[name];
@@ -169,10 +169,10 @@ export function judgeSides(look, events, controls, parameters = WHOLE_RUNS) {
   const next = seeded("permutation");
   const best = Array.from({ length: parameters.permutations }, () => {
     const order = [...sampleWithout(entered.length, next)].map((index) => entered[index]);
-    return Math.max(...NAMES.map((name) => areaOf(order.slice(0, events.length), order.slice(events.length), signalOf(name))));
+    return Math.max(...names.map((name) => areaOf(order.slice(0, events.length), order.slice(events.length), signalOf(name))));
   });
   const groups = Object.entries(groupsOf(entered.map((run) => run.run)));
-  const signals = Object.fromEntries(NAMES.map((name) => {
+  const signals = Object.fromEntries(names.map((name) => {
     const { auc, interval } = figuresOf(signalOf(name));
     const within = (members) => areaOf(...[events, controls].map((side) => side.filter((run) => members.includes(run.run))), signalOf(name));
     return [name, {
@@ -181,7 +181,7 @@ export function judgeSides(look, events, controls, parameters = WHOLE_RUNS) {
     }];
   }));
   const length = figuresOf((run) => run.tokens);
-  const larger = Math.max(...NAMES.map((name) => signals[name].auc));
+  const larger = Math.max(...names.map((name) => signals[name].auc));
   return {
     verdict: verdictOfLook(events.length, signals), signals,
     // Beside the signals, never among them: it takes no part in the verdict. Length that tells the two sides apart

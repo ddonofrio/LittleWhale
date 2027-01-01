@@ -1,7 +1,7 @@
 // The first call of a run, fixed before any value of this comparison was read: is the model less sure when the first
 // reply of a run calls a tool that its request did not offer than when it calls one that it did? L9 looks at what the
-// model wrote before the call, and L10 at the tokens that write the tool's name. The request itself says on which side
-// a run is, so there is no annotator and no outcomes file.
+// model wrote before the call, L10 at the tokens that write the tool's name, and L11 at the one token where the tool is
+// chosen. The request itself says on which side a run is, so there is no annotator and no outcomes file.
 
 import { basename, join, resolve } from "node:path";
 import { VERDICT } from "./looks.mjs";
@@ -15,17 +15,23 @@ import { WHOLE_RUNS, judgeSides } from "./whole-runs.mjs";
 export const FIRST_CALL = { ...WHOLE_RUNS };
 
 const SIDES = ["calls to a tool that was not offered", "to one that was"];
-/** `part` names the tokens a look scores, `top` whether it takes their largest value in place of the upper quantile. */
-const LOOKS = {
-  L9: { title: "A first call to a tool that was not offered, by what was written before it", part: "before", missing: "nothing_before", top: false },
-  L10: { title: "A first call to a tool that was not offered, by the tokens of its name", part: "name", missing: "no_name", top: true },
-};
 const NAMES = ["surprisal", "entropy"];
+/**
+ * `part` names the tokens a look scores, `top` whether it takes their largest value in place of the upper quantile, and
+ * `names` the signals that give the look its word. L11 has the entropy alone: the drawn token is what puts a run on a
+ * side, so its surprisal says which of two tokens was the more probable and nothing about the model's doubt.
+ */
+const LOOKS = {
+  L9: { title: "A first call to a tool that was not offered, by what was written before it", part: "before", missing: "nothing_before", top: false, names: NAMES },
+  L10: { title: "A first call to a tool that was not offered, by the tokens of its name", part: "name", missing: "no_name", top: true, names: NAMES },
+  L11: { title: "A first call to a tool that was not offered, by the token where the tool is chosen", part: "choice", missing: "no_name", top: true, names: ["entropy"] },
+};
 
 /**
- * What a run's first reply gives: `{side, tool, draw, L9, L10}`. `side` is `events` when the reply's first call names a
+ * What a run's first reply gives: `{side, tool, draw, L9, L10, L11}`. `side` is `events` when the reply's first call names a
  * tool that the request did not offer, `controls` when it names one that it did, and null when the reply holds no call.
- * A look's part is `{left_out, tokens, signals, impossible}`. `draw` describes the first token of the tool's name.
+ * A look's part is `{left_out, tokens, signals, impossible}`. `draw` describes the token where the tool is chosen, with
+ * the tokens that the call holds before it: the two sides are at the same place only when those are the same.
  */
 export function scoreRun(run, parameters = FIRST_CALL) {
   const [first] = run.requests;
@@ -39,9 +45,13 @@ export function scoreRun(run, parameters = FIRST_CALL) {
   const joined = start < 0 ? null : joinTokens(tokens.slice(start));
   const at = joined && call.name ? joined.bytes.indexOf(call.name) : -1;
   const span = at < 0 ? null : joined.span(at, at + Buffer.byteLength(call.name));
+  const name = span ? Array.from({ length: span.end - span.start }, (_, index) => start + span.start + index) : [];
   const places = {
     before: start < 0 ? [] : Array.from({ length: start }, (_, index) => index),
-    name: span ? Array.from({ length: span.end - span.start }, (_, index) => start + span.start + index) : [],
+    name,
+    // The tool is chosen by the token that holds the byte before the name. A name's first token may begin with that
+    // byte while another name's does not, and the two sides part at that place, not at the first byte of the name.
+    choice: at > 0 ? [start + joined.tokenAt(at - 1)] : name.slice(0, 1),
   };
   const scored = ({ part, missing, top }) => {
     const own = places[part];
@@ -50,12 +60,15 @@ export function scoreRun(run, parameters = FIRST_CALL) {
     const signals = Object.fromEntries(NAMES.map((name) => [name, quantile(own.map((index) => rows[index][name]), top ? 1 : parameters.quantile)]));
     return { left_out: impossible ? "impossible_values" : null, tokens: own.length, signals, impossible };
   };
-  const drawn = tokens[places.name[0]];
+  const drawn = tokens[places.choice[0]];
   const [favourite] = drawn?.top ?? [];
   return {
     side: (first.tools ?? []).includes(call.name) ? "controls" : "events", tool: call.name,
     // The probabilities are the model's own, before the sampler's settings.
-    draw: drawn ? { id: drawn.id, rank: drawn.rank, p: Math.exp(drawn.logprob), entropy: drawn.entropy, favourite: favourite?.id ?? null, favourite_p: favourite ? Math.exp(favourite.logprob) : null, top: drawn.top ?? [] } : null,
+    draw: drawn ? {
+      id: drawn.id, text: Buffer.from(drawn.bytes).toString(), before: tokens.slice(start, places.choice[0]).map(({ id }) => id),
+      rank: drawn.rank, p: Math.exp(drawn.logprob), entropy: drawn.entropy, favourite: favourite?.id ?? null, favourite_p: favourite ? Math.exp(favourite.logprob) : null, top: drawn.top ?? [],
+    } : null,
     ...Object.fromEntries(Object.entries(LOOKS).map(([look, how]) => [look, scored(how)])),
   };
 }
@@ -68,7 +81,7 @@ export function scoreRuns(batches, parameters = FIRST_CALL) {
     seen.set(run.name, batch);
     return { batch, run: run.name, ...scoreRun(run, parameters) };
   }));
-  // The token that most runs of a side draw where the name begins stands for that side's tool.
+  // The token that most runs of a side draw where the tool is chosen stands for that side's tool.
   const usual = Object.fromEntries(["events", "controls"].map((side) => {
     const counts = new Map();
     for (const { side: own, draw } of scores) if (own === side && draw) counts.set(draw.id, (counts.get(draw.id) ?? 0) + 1);
@@ -84,11 +97,17 @@ export function scoreRuns(batches, parameters = FIRST_CALL) {
   });
 }
 
-/** What the draws of a side's runs were like: how often the drawn token was the model's favourite, and what the other side's token weighed. */
+const countsOf = (keys) => Object.fromEntries([...keys.reduce((counts, key) => counts.set(key, (counts.get(key) ?? 0) + 1), new Map())].sort((a, b) => b[1] - a[1]));
+
+/**
+ * What the draws of a side's runs were like: which tokens were drawn after which tokens of the call, how often the drawn
+ * token was the model's favourite, and what the other side's token weighed.
+ */
 function drawsOf(scores, side) {
   const draws = scores.filter((score) => score.side === side && score.draw).map(({ draw }) => draw);
   const weighed = draws.filter(({ other_side_p: p }) => p !== null);
   return {
+    drawn: countsOf(draws.map(({ id, text }) => `${id} ${JSON.stringify(text)}`)), before: countsOf(draws.map(({ before }) => before.join(" "))),
     runs: draws.length, tools: Object.fromEntries([...new Set(scores.filter((score) => score.side === side).map(({ tool }) => tool))].map((tool) => [tool, scores.filter((score) => score.side === side && score.tool === tool).length])),
     drawn_was_the_favourite: draws.filter(({ rank }) => rank === 1).length,
     median_p_of_the_drawn: median(draws.map(({ p }) => p)), median_entropy: median(draws.map(({ entropy }) => entropy)),
@@ -97,19 +116,24 @@ function drawsOf(scores, side) {
   };
 }
 
-/** The two looks on the lines of `scoreRuns`, each in the shape of a look at whole runs, and the draws of each side. */
+/**
+ * The looks on the lines of `scoreRuns`, each in the shape of a look at whole runs, and the draws of each side.
+ * `same_place` says whether every run of both sides wrote the same tokens in its call before the token of the choice.
+ */
 export function judge(scores, parameters = FIRST_CALL) {
-  const looks = Object.entries(LOOKS).map(([look, { title, missing }]) => {
+  const looks = Object.entries(LOOKS).map(([look, { title, missing, names }]) => {
     const leftOut = { no_call: 0, [missing]: 0, impossible_values: 0 };
+    // L10 and L11 share a reason, which each counts for itself.
     const sides = { events: [], controls: [] };
     for (const { run, side, [look]: score } of scores) {
       if (score.left_out) leftOut[score.left_out]++;
       else sides[side].push({ run, ...score });
     }
     const { events, controls } = sides;
-    return { look, title, events: events.length, controls: controls.length, ...judgeSides(look, events, controls, parameters), left_out: leftOut };
+    return { look, title, events: events.length, controls: controls.length, ...judgeSides(look, events, controls, parameters, names), left_out: leftOut };
   });
-  return { looks, draws: { events: drawsOf(scores, "events"), controls: drawsOf(scores, "controls") } };
+  const draws = { events: drawsOf(scores, "events"), controls: drawsOf(scores, "controls") };
+  return { looks, draws: { same_place: new Set(Object.values(draws).flatMap(({ before }) => Object.keys(before))).size === 1, ...draws } };
 }
 
 const figure = ({ auc, interval }) => `${auc.toFixed(3)} [${interval.map((value) => value.toFixed(3)).join(", ")}]`;
@@ -128,8 +152,10 @@ await runScript(import.meta.url, "<output folder> <batch> [<batch> ...] [--param
     if (baseline) console.log(`${look} baseline, the number of tokens: ${figure(baseline)}, ${baseline.at_least_as_far_from_one_half_as_the_signals ? "at least as far from one half as" : "nearer to one half than"} the signals${baseline.auc < 0.5 ? ", with the events the shorter" : ""}`);
     console.log(`${look} left out: ${Object.entries(leftOut).map(([reason, count]) => `${reason} ${count}`).join(", ")}`);
   }
+  console.log(`The token where the tool is chosen: ${draws.same_place ? "every run wrote the same tokens of the call before it" : "NOT the same place in every run, so L11 compares nothing"}`);
   for (const [side, title] of [["events", SIDES[0]], ["controls", SIDES[1]]]) {
     const own = draws[side];
-    console.log(`The first token of the name, ${title} (${own.runs} runs): the drawn token was the model's favourite in ${own.drawn_was_the_favourite}, median probability ${share(own.median_p_of_the_drawn)}, median entropy ${share(own.median_entropy)}; the other side's token was the favourite in ${own.other_side_was_the_favourite}, was among the alternatives in ${own.other_side_among_the_alternatives}, median probability there ${share(own.median_p_of_the_other_side)}`);
+    console.log(`The token where the tool is chosen, ${title} (${own.runs} runs): drawn ${Object.entries(own.drawn).map(([token, count]) => `${token} in ${count}`).join(", ")}`);
+    console.log(`The token where the tool is chosen, ${title} (${own.runs} runs): the drawn token was the model's favourite in ${own.drawn_was_the_favourite}, median probability ${share(own.median_p_of_the_drawn)}, median entropy ${share(own.median_entropy)}; the other side's token was the favourite in ${own.other_side_was_the_favourite}, was among the alternatives in ${own.other_side_among_the_alternatives}, median probability there ${share(own.median_p_of_the_other_side)}`);
   }
 });
