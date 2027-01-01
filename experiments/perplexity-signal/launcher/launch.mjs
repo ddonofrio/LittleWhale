@@ -16,7 +16,7 @@ const number = (fallback) => ({ type: "string", fallback, number: true });
 const yes = { type: "boolean", fallback: false };
 const OPTIONS = {
   config: text(), batch: text(), dry: yes, runs: number(3), "first-run": number(1), task: text(TASK), minutes: number(120), context: number(32_768), "max-tokens": number(16_384),
-  model: text(), thought: text("template"), without: { ...text([]), multiple: true }, "ignore-check": { ...text([]), multiple: true }, "proxy-port": number(0),
+  model: text(), thought: text("template"), without: { ...text([]), multiple: true }, "ignore-check": { ...text([]), multiple: true }, "proxy-port": number(0), strict: yes,
   lwie: text("http://127.0.0.1:8080"), "lwie-repo": text(), "lwie-start": text(), "lwie-stop": text(), "lwie-info": text(), "lwie-wait": number(20), "lwie-silence": number(90),
   littlewhale: text(fileURLToPath(new URL("../../../", import.meta.url))), "probe-only": yes, "no-replay": yes, "last-only": yes,
 };

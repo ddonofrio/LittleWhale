@@ -100,6 +100,27 @@ test("each addition can be switched off, and with all off the body goes out byte
   await assert.rejects(startRecorder({ upstream: upstream.url, without: ["sed"] }), /sed/);
 });
 
+test("with strict every declared function goes out as strict, and the record says so", async (t) => {
+  const { upstream, chat, at, control } = await start(t, { strict: true });
+  const tools = [{ type: "function", function: { name: "write", parameters: {} } }, { type: "function", function: { name: "read", strict: false } }, { type: "other" }];
+  await (await chat({ ...BODY, tools })).text();
+  const sent = upstream.requests[0].json;
+  assert.deepEqual(sent.tools, [{ type: "function", function: { name: "write", parameters: {}, strict: true } }, { type: "function", function: { name: "read", strict: true } }, { type: "other" }]);
+  const meta = json(at(1, "meta.json"));
+  assert.deepEqual([meta.added["tools.strict"], meta.replaced["tools.strict"], "tools.strict" in sent], [true, { read: false }, false]);
+  // What is recorded as sent is what went out, so a replay declares the same.
+  assert.deepEqual(json(at(1, "request.json")).tools, sent.tools);
+  assert.equal((await (await control("GET")).json()).strict, true);
+  // A request without tools has nothing to declare.
+  const { tools: none, ...bare } = BODY;
+  await (await chat(bare)).text();
+  assert.deepEqual(["tools.strict" in json(at(2, "meta.json")).added, "tools" in upstream.requests[1].json], [false, false]);
+  // Without the option nothing is declared.
+  const plain = await start(t);
+  await (await plain.chat(BODY)).text();
+  assert.equal("strict" in plain.upstream.requests[0].json.tools[0].function, false);
+});
+
 test("a reply limit the client sent, under either name, is kept, and a seed it sent is replaced and noted", async (t) => {
   const { upstream, chat, at } = await start(t);
   await (await chat({ ...BODY, max_tokens: 7, seed: 5 })).text();

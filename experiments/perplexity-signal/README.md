@@ -44,7 +44,7 @@ A run that fails is written down and the next one starts. When LWIE cannot be ha
 | `--lwie` | `http://127.0.0.1:8080` | LWIE's address, without `/v1` |
 | `--lwie-start`, `--lwie-stop`, `--lwie-info` | none | Shell lines: what starts LWIE with its model, what stops it, and what tells its settings for the manifest. They run in `--lwie-repo`, whose commit goes to the manifest |
 | `--lwie-wait`, `--lwie-silence` | 20, 90 | Minutes to wait for the model to be listed; seconds without a listed model after which a run is ended |
-| `--without`, `--proxy-port` | none, any free one | The proxy's own |
+| `--without`, `--strict`, `--proxy-port` | none, off, any free one | The proxy's own |
 | `--ignore-check` | none | A check the probe does not insist on; repeat it for more |
 | `--littlewhale` | this repository | The LittleWhale to run |
 | `--probe-only`, `--no-replay`, `--last-only` | off | End after the probe; leave the replay for later; replay only the last requests |
@@ -76,6 +76,7 @@ LittleWhale's provider then takes `http://127.0.0.1:8090/v1` as its base URL. `-
 |---|---|
 | `--max-tokens <n>` | The reply limit added when a request has none: 32,768 unless given. LWIE ends a larger one at what is left of its context, and would otherwise use its profile's own, much smaller limit. |
 | `--without <name>` | Leaves one addition out; repeat it for more. The names are `logprobs` (and with it `top_logprobs`), `top_logprobs`, `seed`, `max_tokens`, `lwie_details`, `stream_options` (`include_usage: true`, added to a stream that does not ask for its usage, because LWIE counts a stream's tokens only then; the client is handed the stream without it), and `input_modalities`, which is `["text"]` in the model list for a model that declares no input kinds. |
+| `--strict` | Declares every function of `tools` as `strict: true` before the request goes on. LWIE then holds each call that the model starts to the declared functions and their parameters, where without it the model may write any name. LittleWhale itself declares no tool as strict. The request's `meta.json` says so under `added["tools.strict"]`, and `request.json` holds the tools as they went out. |
 
 A server that does not know `logprobs` may answer 400 to it: then use `--without logprobs`.
 

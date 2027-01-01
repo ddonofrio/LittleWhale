@@ -94,7 +94,7 @@ export class Batch {
       const model = await this.lwie.ready();
       save({ model, lwie: await this.lwie.info(), context: { asked: this.settings.context, given: model.context_length, set_by: "LWIE's load setting (-c); LittleWhale reads it from the model list" } });
       this.log(`LWIE serves ${model.id} with a context of ${model.context_length} tokens at ${this.settings.lwie}`);
-      recorder = await startRecorder({ upstream: this.settings.lwie, port: this.settings.proxyPort, maxTokens: this.settings.maxTokens, without: this.settings.without });
+      recorder = await startRecorder({ upstream: this.settings.lwie, port: this.settings.proxyPort, maxTokens: this.settings.maxTokens, without: this.settings.without, strict: this.settings.strict });
       this.log(`recording proxy at ${recorder.url}`);
       await this.#probe(recorder, model);
       if (probeOnly) return true;

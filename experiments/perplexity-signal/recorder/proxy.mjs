@@ -53,18 +53,20 @@ class Recorder {
   #upstream;
   #maxTokens;
   #without;
+  #strict;
   /** @type {RunFolder | null} */
   #run = null;
   /** The requests that are not chat, by what they have in common, with a count. */
   #passed = new Map();
 
-  constructor({ upstream, maxTokens = MAX_TOKENS, without = [] }) {
+  constructor({ upstream, maxTokens = MAX_TOKENS, without = [], strict = false }) {
     const unknown = without.filter((name) => !ADDITIONS.includes(name));
     if (unknown.length) throw new Error(`Nothing is added under the name ${unknown.join(", ")}. The names are ${ADDITIONS.join(", ")}`);
     if (!Number.isSafeInteger(maxTokens) || maxTokens < 1) throw new Error("Give the reply limit as a positive integer");
     this.#upstream = baseOf(upstream);
     this.#maxTokens = maxTokens;
     this.#without = without;
+    this.#strict = strict === true;
   }
 
   async handle(request, response) {
@@ -89,12 +91,12 @@ class Recorder {
     }
     if (this.#run?.inFlight) return refuse(response, 409, `Run ${this.#run.run} still has ${this.#run.inFlight} exchange(s) in progress`);
     this.#run?.close();
-    this.#run = wanted && new RunFolder(wanted, { upstream: this.#upstream, max_tokens: this.#maxTokens, without: this.#without, passed: [...this.#passed.values()] });
+    this.#run = wanted && new RunFolder(wanted, { upstream: this.#upstream, max_tokens: this.#maxTokens, without: this.#without, strict: this.#strict, passed: [...this.#passed.values()] });
     return this.#state(response);
   }
 
   #state(response) {
-    sendJson(response, 200, { upstream: this.#upstream, max_tokens: this.#maxTokens, without: this.#without, run: this.#run?.state ?? null });
+    sendJson(response, 200, { upstream: this.#upstream, max_tokens: this.#maxTokens, without: this.#without, strict: this.#strict, run: this.#run?.state ?? null });
   }
 
   async #chat(request, response) {
@@ -103,7 +105,7 @@ class Recorder {
     if (!run) return refuse(response, 503, `No run is open, so this request would go unrecorded. Open one with PUT ${CONTROL}`);
     const n = run.next;
     const client = parsed(received.toString("utf8"));
-    const { body, added, replaced } = addFields(client, { seed: seedOf(run.seed, n), maxTokens: this.#maxTokens, without: this.#without });
+    const { body, added, replaced } = addFields(client, { seed: seedOf(run.seed, n), maxTokens: this.#maxTokens, without: this.#without, strict: this.#strict });
     const bytes = Object.keys(added).length ? Buffer.from(JSON.stringify(body)) : received;
     const exchange = new Exchange(run, { n, path: request.url, bytes, body, added, replaced });
     run.inFlight += 1;
@@ -207,7 +209,7 @@ class Recorder {
 
 /**
  * Starts the proxy.
- * @param {{upstream: string, port?: number, host?: string, maxTokens?: number, without?: string[]}} options
+ * @param {{upstream: string, port?: number, host?: string, maxTokens?: number, without?: string[], strict?: boolean}} options
  * @returns {Promise<{url: string, close(): Promise<void>}>} `close` ends the exchanges in progress as aborted
  */
 export async function startRecorder({ port = 0, host = "127.0.0.1", ...options }) {
@@ -237,15 +239,15 @@ export async function startRecorder({ port = 0, host = "127.0.0.1", ...options }
   };
 }
 
-const USAGE = `node proxy.mjs --upstream <URL> [--port <n>] [--max-tokens <n>] [--without <name>]...
+const USAGE = `node proxy.mjs --upstream <URL> [--port <n>] [--max-tokens <n>] [--strict] [--without <name>]...
 names for --without: ${ADDITIONS.join(", ")}`;
 
 async function main() {
   const { values } = parseArgs({
-    options: { upstream: { type: "string" }, port: { type: "string", default: "8090" }, "max-tokens": { type: "string", default: String(MAX_TOKENS) }, without: { type: "string", multiple: true, default: [] } },
+    options: { upstream: { type: "string" }, port: { type: "string", default: "8090" }, "max-tokens": { type: "string", default: String(MAX_TOKENS) }, without: { type: "string", multiple: true, default: [] }, strict: { type: "boolean", default: false } },
   });
   if (!values.upstream) throw new Error("Give the address of the server with --upstream");
-  const recorder = await startRecorder({ upstream: values.upstream, port: Number(values.port), maxTokens: Number(values["max-tokens"]), without: values.without });
+  const recorder = await startRecorder({ upstream: values.upstream, port: Number(values.port), maxTokens: Number(values["max-tokens"]), without: values.without, strict: values.strict });
   console.log(`Recording proxy at ${recorder.url}, in front of ${values.upstream}`);
   for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => recorder.close().then(() => process.exit(0)));
 }
