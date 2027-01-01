@@ -40,6 +40,9 @@
     "tool-aliases": {
       "aliases": []
     },
+    "strict-tools": {
+      "strictTools": "adaptive"
+    },
     "text-tool-calls": {
       "textToolCalls": true,
       "maxTextCallsPerStep": null
