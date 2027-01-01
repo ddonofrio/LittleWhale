@@ -2,6 +2,8 @@
 // line begins, the kinds of a statement, the keywords, and what a string literal looks like. `html` is the language of
 // Pong, whose looks were fixed before any other language was here: its entries are bound, and not to be improved.
 
+/** A comment line of C and its kin. A `*` begins one inside a block, with white space, a slash or nothing after it; `*slot = 1;` is code. */
+const SLASHED = /^(?:\/\/|\/\*|\*(?=[\s/]|$))/;
 const words = (text) => new Set(text.split(" "));
 const JAVASCRIPT = words("async await break case catch class const continue default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield");
 
@@ -78,7 +80,7 @@ export const LANGUAGES = {
     strings: scanner(String.raw`(?:(?<!\w)[rRbBuUfF]{1,2}(?=["']))?(?:"""(?:\\[\s\S]|[^\\])*?(?:"""|$)|'''(?:\\[\s\S]|[^\\])*?(?:'''|$)|${inline('"')}|${inline("'")})`, String.raw`#[^\n]*`),
   },
   javascript: {
-    comment: /^(\/\/|\/\*|\*)/, tail: "//", keywords: JAVASCRIPT,
+    comment: SLASHED, tail: "//", keywords: JAVASCRIPT,
     kinds: [
       ["import", /^import\b/],
       ["control", control(BRANCHES)],
@@ -90,7 +92,7 @@ export const LANGUAGES = {
     strings: scanner(`${inline('"')}|${inline("'")}|${TEMPLATE}`),
   },
   java: {
-    comment: /^(\/\/|\/\*|\*)/, tail: "//", keywords: words("abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package private protected public record return short static strictfp super switch synchronized this throw throws transient true try var void volatile while yield"),
+    comment: SLASHED, tail: "//", keywords: words("abstract assert boolean break byte case catch char class const continue default do double else enum extends false final finally float for goto if implements import instanceof int interface long native new null package private protected public record return short static strictfp super switch synchronized this throw throws transient true try var void volatile while yield"),
     kinds: [
       ["import", /^(?:import|package)\b/],
       ["control", control(`${BRANCHES}|synchronized`)],
@@ -103,17 +105,17 @@ export const LANGUAGES = {
     strings: scanner(String.raw`"""(?:\\[\s\S]|[^\\])*?(?:"""|$)|${inline('"')}|${CHARACTER}`),
   },
   c: {
-    comment: /^(\/\/|\/\*|\*)/, tail: "//", keywords: words("auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Bool"),
+    comment: SLASHED, tail: "//", keywords: words("auto break case char const continue default do double else enum extern float for goto if inline int long register restrict return short signed sizeof static struct switch typedef union unsigned void volatile while _Bool"),
     kinds: kindsOfC("struct|enum|union"),
     strings: scanner(`${inline('"')}|${CHARACTER}`),
   },
   cpp: {
-    comment: /^(\/\/|\/\*|\*)/, tail: "//", keywords: words("alignas alignof auto bool break case catch char class concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while"),
+    comment: SLASHED, tail: "//", keywords: words("alignas alignof auto bool break case catch char class concept const consteval constexpr constinit const_cast continue co_await co_return co_yield decltype default delete do double dynamic_cast else enum explicit export extern false float for friend goto if inline int long mutable namespace new noexcept nullptr operator private protected public register reinterpret_cast requires return short signed sizeof static static_assert static_cast struct switch template this thread_local throw true try typedef typeid typename union unsigned using virtual void volatile wchar_t while"),
     kinds: kindsOfC("class|struct|enum|union|namespace"),
     strings: scanner(String.raw`(?<!\w)R"(?<fence>[^()\\\s]*)\([\s\S]*?\)\k<fence>"|${inline('"')}|${CHARACTER}`),
   },
   rust: {
-    comment: /^(\/\/|\/\*|\*)/, tail: "//", keywords: words("as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while"),
+    comment: SLASHED, tail: "//", keywords: words("as async await break const continue crate dyn else enum extern false fn for if impl in let loop match mod move mut pub ref return self Self static struct super trait true type unsafe use where while"),
     kinds: [
       ["import", /^(?:pub\s+)?(?:use|extern\s+crate)\b/],
       ["other", /^#!?\[/],

@@ -295,19 +295,18 @@ export function judge({ games, passed }, parameters = FAULT_LINE) {
 /**
  * What can be read of few programs, and no look itself: for each signal the failed programs that have an event among the
  * fifth of their lines of code with the largest values, how many have an event there or elsewhere, and how many would
- * hold one by chance if each had one event; and for T1 the area of each program, with the mean over them only when there
+ * hold one there by chance, which is the figure of `top_fifth`; and for T1 the area of each program, with the mean over them only when there
  * are `least_games`.
  */
 export function explore({ games }, { top_fifth: topFifth, looks: [T1] }, parameters = FAULT_LINE) {
   const withEvents = games.filter(({ code }) => code.some(({ event }) => event));
-  const share = mean(withEvents.map(({ code }) => Math.ceil(code.length / 5) / code.length));
   const sides = Object.fromEntries(SIGNALS.map((signal) => [signal, itemsOf(games, (game) => game.a.events, "T1", signal)]));
   const entered = [...new Set(sides.entropy.map(({ run }) => run))];
   const enough = entered.length >= parameters.least_games;
   const areaOf = (signal, run) => mean(sides[signal].filter((item) => item.run === run).map((item) => areaAmong(item.score, item.controls)));
   return {
-    failed: games.length, with_an_event: withEvents.length, share_of_lines: share,
-    top_fifth: Object.fromEntries(SIGNALS.map((signal) => [signal, { hits: topFifth[signal].hits, by_chance: share === null ? 0 : share * withEvents.length }])),
+    failed: games.length, with_an_event: withEvents.length,
+    top_fifth: Object.fromEntries(SIGNALS.map((signal) => [signal, { hits: topFifth[signal].hits, by_chance: topFifth[signal].by_chance }])),
     T1: {
       programs: entered.length, ...(enough ? {} : { reason: `fewer than ${parameters.least_games} programs` }),
       ...Object.fromEntries(SIGNALS.map((signal) => [signal, { area: enough ? (T1.signals[signal] ?? T1.beside[signal]).auc : null, interval: enough ? (T1.signals[signal] ?? T1.beside[signal]).interval : null }])),
@@ -346,6 +345,6 @@ await runScript(import.meta.url, USAGE, 4, (...args) => {
   if (result.draws) console.log(`Lines with a token that was not the favourite: ${number(result.draws.events)} of the events, ${number(result.draws.controls)} of their T1 controls, difference ${number(result.draws.difference)} [${result.draws.interval.map(number).join(", ")}] over ${result.draws.games} games`);
   for (const [signal, { games, hits, by_chance: chance }] of Object.entries(result.top_fifth)) console.log(`The fifth of the code lines with the largest ${signal} holds an event in ${hits} of ${games} games, ${chance.toFixed(1)} by chance`);
   if (!explored) return;
-  for (const [signal, { hits, by_chance: chance }] of Object.entries(explored.top_fifth)) console.log(`Explored, ${signal}: ${hits} of the ${explored.with_an_event} failed programs with an event line (${explored.failed} failed) have one in the fifth of their code lines with the largest values, ${chance.toFixed(1)} by chance if each had one such line`);
+  for (const [signal, { hits, by_chance: chance }] of Object.entries(explored.top_fifth)) console.log(`Explored, ${signal}: ${hits} of the ${explored.with_an_event} failed programs with an event line (${explored.failed} failed) have one in the fifth of their code lines with the largest values, ${chance.toFixed(1)} by chance`);
   for (const signal of SIGNALS) console.log(`Explored, T1 by ${signal}: ${explored.T1[signal].area === null ? explored.T1.reason : figure({ auc: explored.T1[signal].area, interval: explored.T1[signal].interval })}; ${explored.T1.by_program.map(({ run, [signal]: area }) => `${run} ${number(area)}`).join(", ")}`);
 });

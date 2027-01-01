@@ -118,9 +118,11 @@ test("the lines that a machine named are events without an annotator, and few pr
   const result = judge(scores, quick);
   assert.deepEqual(scores.games.map(({ a }) => a.events.map(({ line }) => line)), [[3], [3, 10], [3], []]);
   const found = explore(scores, result, quick);
-  assert.deepEqual([found.failed, found.with_an_event, found.share_of_lines.toFixed(9)], [4, 3, "0.200000000"]);
+  assert.deepEqual([found.failed, found.with_an_event], [4, 3]);
   // Of ten lines the fifth is two: the third line and the last in the first two programs, the last two in the third.
-  assert.deepEqual([found.top_fifth.entropy.hits, found.top_fifth.entropy.by_chance.toFixed(9)], [2, "0.600000000"]);
+  // By chance a program with one event has it there in 2 of 10 draws, and one with two misses both with 8/10 x 7/9.
+  assert.deepEqual([found.top_fifth.entropy.hits, found.top_fifth.entropy.by_chance.toFixed(9)], [2, (0.2 + (1 - 56 / 90) + 0.2).toFixed(9)]);
+  assert.equal(found.top_fifth.entropy.by_chance, result.top_fifth.entropy.by_chance);
   assert.deepEqual([found.T1.programs, found.T1.entropy, found.T1.reason], [3, { area: null, interval: null }, "fewer than 20 programs"]);
   // In run 2 both events are above the eight lines that the machine did not name.
   assert.deepEqual(found.T1.by_program, [{ run: "run-1", lines: 1, entropy: 1, surprisal: 1 }, { run: "run-2", lines: 2, entropy: 1, surprisal: 1 }, { run: "run-3", lines: 1, entropy: 0, surprisal: 0 }]);

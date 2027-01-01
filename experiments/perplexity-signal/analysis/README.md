@@ -45,7 +45,7 @@ node fault-line.mjs --task bqueue --machine --explore <work>/machine-lines <batc
 `--task` says which file is looked for and in which language it is read; without it the task is Pong. A batch whose manifest names another task is refused. An output of another task says so under `task`, and its words *game* and `games` then mean the task's program. The looks and their parameters are the same, with these differences:
 
 - **The file.** A write counts when the last part of its path is the file's name, so `test_zib.py` is no write of `zib.py`. For Pong it is enough that the path ends in the name.
-- **The lines of code.** Every line that is no comment and holds a letter, a digit or an underscore. A comment line begins with `#` in Python and Bash, and with `//`, `/*` or `*` in the others.
+- **The lines of code.** Every line that is no comment and holds a letter, a digit or an underscore. A comment line begins with `#` in Python and Bash, and with `//`, `/*` or a `*` that white space, `/` or the end of the line follows in the others, so that `*slot = value;` is code.
 - **The comment at the end of a line.** It begins at a `#` at the start of the line or after white space in Python and Bash, and at `//` in the others. Inside a string that ends the scored part of the line too.
 - **The kinds of a line** have the same names, each with the patterns of its language in [`languages.mjs`](languages.mjs): `import`, `control`, `function` (the header of a function, a class or a type), `declaration` (with a keyword or a type), `assignment`, `call` and `other`. They are tried in this order. `listener` is Pong's alone. In C and C++ a line that begins with `#` is an `import` when it includes a file, and otherwise `other`. In Bash a command is a `call`.
 - **The keywords** that divide `syntax` are those of the language.
@@ -70,8 +70,7 @@ A look needs 20 programs for its word, whatever the task. `--explore` adds what 
 | Field | Contents |
 |---|---|
 | `failed`, `with_an_event` | The failed programs, and those with an event among the code lines of the write that stands for them |
-| `share_of_lines` | The mean share of a program's code lines that its fifth holds, which is rounded up |
-| `top_fifth` | By signal, `hits`: the programs with an event in that fifth; `by_chance`: `share_of_lines` times the programs, which is right when each has one event. With more, as `--machine` gives, chance alone hits more often: compare with the `by_chance` of `top_fifth` outside `explore`, which counts them |
+| `top_fifth` | By signal, `hits`: the programs with an event in the fifth of their code lines with the largest values; `by_chance`: how many would have one there if the lines of the fifth were drawn at random, which counts every event of a program. Both are the figures of `top_fifth` outside `explore` |
 | `T1` | The area of each program, as `by_program`, and the mean with its interval, which is null below 20 programs |
 
 ## The doubt of a whole program
@@ -192,7 +191,7 @@ Each parameter is written into the output of the script that uses it.
 
 - The class `string` is found by a small scanner, not by a parser: a regular expression of JavaScript or a here-document of Bash that holds a quote can mislead it.
 
-- A docstring of Python counts as code, and a statement of C, C++ or Rust that begins with `*`, such as `*slot = value;`, counts as a comment line and is not scored.
+- A docstring of Python counts as code.
 - The kinds of a line are told by patterns on one line, not by a parser: a statement over several lines has the kind of each of its lines.
 
 - T1 compares lines of one game and says where in a file the model was unsure, not whether the file fails: the largest value of a whole file did not tell failed games from passed ones in the explored runs.

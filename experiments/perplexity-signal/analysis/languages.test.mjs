@@ -91,6 +91,16 @@ test("a line of code is no comment of its language and says something, and a scr
   assert.deepEqual(code("let a = 1;", "html"), []);
 });
 
+test("a leading * is a comment when white space, a slash or the end of the line follows it, and a dereference otherwise", () => {
+  const read = (text, language) => linesOfText(text, language).filter((line) => line.code).map((line) => [line.text, line.kind]);
+  const comment = "/* a\n * b\n *\tc\n *\n */ d\n";
+  for (const language of ["c", "cpp"]) assert.deepEqual(read(`${comment}*slot = value;\n  *p++;\n**q = 1;`, language), [["*slot = value;", "assignment"], ["*p++;", "assignment"], ["**q = 1;", "assignment"]], language);
+  assert.deepEqual(read(`${comment}*count += 1;`, "rust"), [["*count += 1;", "assignment"]]);
+  for (const language of ["javascript", "java"]) assert.deepEqual(read(comment, language), [], language);
+  // Pong's reading, fixed before its batches were read.
+  assert.deepEqual(read("<script>\n*slot = value;\n* b\n</script>", "html"), []);
+});
+
 test("the comment at the end of a line is no part of what two lines are compared by", () => {
   const like = (text, language) => linesOfText(text, language)[0].like;
   assert.equal(like("x  = 7 // 2  # half", "python"), "x = 7 // 2");
