@@ -24,10 +24,10 @@ const PIECES = { "mini-builder": [[10, "="], [11, "mini"], [12, "-builder"]], su
 /**
  * Writes a run whose first reply thinks and then calls `tool`. `before` are the surprisals of the tokens of the thought,
  * `choice` that of the token with the mark before the name, and `name` that of each later token of the name; an entropy
- * is half the surprisal. `rival` is `[id, p]` of a token that the model liked better than the token of the choice, `p`
+ * is half the surprisal; `said` is the text of each token of the thought. `rival` is `[id, p]` of a token that the model liked better than the token of the choice, `p`
  * the probability of that token, and `opens` the id of the token that opens the call.
  */
-function writeRun(batch, number, { tool, before = [1], choice = 1, name = 1, rival = null, p = null, opens = 2, calls = [tool], tools = OFFERED }) {
+function writeRun(batch, number, { tool, said = "t", before = [1], choice = 1, name = 1, rival = null, p = null, opens = 2, calls = [tool], tools = OFFERED }) {
   const run = join(folder, batch, `run-${number}`);
   const request = join(run, "requests", requestFolder(1));
   writeLines(join(run, "requests.jsonl"), [{ n: 1, path: "/v1/chat/completions", agent: "lead", extends: null, tools }]);
@@ -41,7 +41,7 @@ function writeRun(batch, number, { tool, before = [1], choice = 1, name = 1, riv
   const pieces = PIECES[tool] ?? [];
   const first = p === null ? choice : -Math.log(p);
   writeLines(join(request, "generated.jsonl"), [
-    ...before.map((value) => token(1, "t", "thinking", value)),
+    ...before.map((value) => token(1, said, "thinking", value)),
     ...(tool ? [token(opens, "<tool_call>\n<function", "tool_call", 9)] : []),
     ...pieces.map(([id, text], at) => (at ? token(id, text, "tool_call", name) : token(id, text, "tool_call", first, rival ? [{ id: rival[0], logprob: Math.log(rival[1]) }, { id, logprob: -first }] : undefined))),
     ...(tool ? [token(3, ">\n</function>\n</tool_call>", "tool_call", 9)] : []),
@@ -132,6 +132,16 @@ test("the draw of the choice says how often the model's favourite was drawn and 
   writeRun("draw", 6, { tool: "subagent", opens: 5 });
   const apart = judge(scoresOf("draw"), quick).draws;
   assert.deepEqual([apart.same_place, apart.controls.before], [false, { 2: 2, 5: 1 }]);
+});
+
+test("the names that the thought holds before the call are counted on each side", () => {
+  const runs = [["mini-builder", "x"], ["mini-builder", "the mini-builder"], ["subagent", "the mini-builder"], ["subagent", "a subagent, mini-builder"], ["subagent", "a subagent"]];
+  runs.forEach(([tool, said], at) => writeRun("names", at + 1, { tool, said }));
+  writeRun("names", 6, { tool: null, calls: [] });
+  const scores = scoresOf("names");
+  assert.deepEqual(scores.map(({ named }) => named), [[], ["mini-builder"], ["mini-builder"], ["mini-builder", "subagent"], ["subagent"], null]);
+  // The name in the call itself does not count.
+  assert.deepEqual(judge(scores, quick).names, { neither: { events: 1, controls: 0 }, "mini-builder": { events: 1, controls: 1 }, subagent: { events: 0, controls: 1 }, "mini-builder and subagent": { events: 0, controls: 1 } });
 });
 
 test("a run name in two batches is refused", () => {

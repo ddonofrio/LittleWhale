@@ -16,7 +16,7 @@ import { matchedAuc, percentileInterval, permutationP, random, sampleWithout } f
 /** The parameters of these looks, each with the default the other looks have. */
 export const WHOLE_RUNS = { quantile: LOOKS.quantile, seed: LOOKS.seed, bootstrap: LOOKS.bootstrap, permutations: LOOKS.permutations };
 
-const FILE = "pong.html";
+export const FILE = "pong.html";
 const NAMES = ["surprisal", "entropy"];
 const ANSWERS = ["yes", "no", "unknown"];
 

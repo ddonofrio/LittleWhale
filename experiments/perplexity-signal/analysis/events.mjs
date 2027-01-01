@@ -117,18 +117,17 @@ function readMarkings(runs, folder) {
   });
 }
 
-/** Checks the markings and writes the digest of every file of the folder. A freeze is written once. */
-export function freeze(runs, folder) {
+/** Writes the digest of every file of a folder. A freeze is written once. */
+export function writeFreeze(folder) {
   if (existsSync(join(folder, FREEZE))) throw new Error(`${folder} is already frozen`);
-  readMarkings(runs, folder);
   const files = markingFiles(folder).map((name) => ({ file: name, sha256: digest(join(folder, name)) }));
   writeJson(join(folder, FREEZE), { frozen_at: new Date().toISOString(), files });
 }
 
-/** The frozen markings; refuses when there is no freeze, or when a file was changed, added or removed since. */
-export function readFrozen(runs, folder) {
+/** The freeze of a folder, `{sha256, files}`; refuses when there is none, or when a file was changed, added or removed since. */
+export function checkFreeze(folder, script) {
   const file = join(folder, FREEZE);
-  if (!existsSync(file)) throw new Error(`${folder} is not frozen: run freeze-events.mjs before any look`);
+  if (!existsSync(file)) throw new Error(`${folder} is not frozen: run ${script} before any look`);
   const frozen = readJson(file).files;
   const now = markingFiles(folder);
   const changed = [
@@ -136,6 +135,19 @@ export function readFrozen(runs, folder) {
     ...now.filter((name) => !frozen.some((entry) => entry.file === name)),
   ];
   if (changed.length) throw new Error(`The markings changed after the freeze: ${changed.join(", ")}`);
+  return { sha256: digest(file), files: frozen };
+}
+
+/** Checks the markings of two annotators and freezes them. */
+export function freeze(runs, folder) {
+  if (existsSync(join(folder, FREEZE))) throw new Error(`${folder} is already frozen`);
+  readMarkings(runs, folder);
+  writeFreeze(folder);
+}
+
+/** The frozen markings, matched; refuses as `checkFreeze` does. */
+export function readFrozen(runs, folder) {
+  const frozen = checkFreeze(folder, "freeze-events.mjs");
   const agreed = [];
   const disputed = [];
   for (const { first, second } of readMarkings(runs, folder)) {
@@ -143,5 +155,5 @@ export function readFrozen(runs, folder) {
     agreed.push(...matched.agreed);
     disputed.push(...matched.disputed);
   }
-  return { agreed, disputed, freeze: { sha256: digest(file), files: frozen } };
+  return { agreed, disputed, freeze: frozen };
 }

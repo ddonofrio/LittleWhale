@@ -43,9 +43,12 @@ export function groupsOf(runs) {
   return groups;
 }
 
-/** A look's word. `p`, `auc`, the interval and the groups are of one signal; one signal that meets everything is enough. */
-export function verdictOfLook(events, signals) {
-  if (events < VERDICT.events) return TOO_FEW;
+/**
+ * A look's word. `p`, `auc`, the interval and the groups are of one signal; one signal that meets everything is enough.
+ * `least` is how many events the look needs; a look whose unit is not the event names its own.
+ */
+export function verdictOfLook(events, signals, least = VERDICT.events) {
+  if (events < least) return TOO_FEW;
   const meets = ({ auc, interval, p, by_group: byGroup }) =>
     auc >= VERDICT.auc && (interval[0] > 0.5 || interval[1] < 0.5) && p < VERDICT.p && Object.values(byGroup).filter((value) => value !== null && value > 0.5).length >= VERDICT.groups;
   return Object.values(signals).some(meets) ? VISIBLE : NOISE;

@@ -16,6 +16,8 @@ export const FIRST_CALL = { ...WHOLE_RUNS };
 
 const SIDES = ["calls to a tool that was not offered", "to one that was"];
 const NAMES = ["surprisal", "entropy"];
+/** The names looked for in what the lead wrote before its first call: the subagent's own, and that of the tool that starts one. */
+const NAMED = ["mini-builder", "subagent"];
 /**
  * `part` names the tokens a look scores, `top` whether it takes their largest value in place of the upper quantile, and
  * `names` the signals that give the look its word. L11 has the entropy alone: the drawn token is what puts a run on a
@@ -37,7 +39,7 @@ export function scoreRun(run, parameters = FIRST_CALL) {
   const [first] = run.requests;
   const [call] = first ? callsFromResponse(first) : [];
   const none = (reason) => ({ left_out: reason, tokens: null, signals: null, impossible: null });
-  if (!call) return { side: null, tool: null, draw: null, ...Object.fromEntries(Object.keys(LOOKS).map((look) => [look, none("no_call")])) };
+  if (!call) return { side: null, tool: null, named: null, draw: null, ...Object.fromEntries(Object.keys(LOOKS).map((look) => [look, none("no_call")])) };
   const tokens = generatedWithTop(first);
   const rows = annotate(tokens, SIGNALS);
   const start = tokens.findIndex(({ phase }) => phase === "tool_call");
@@ -53,6 +55,7 @@ export function scoreRun(run, parameters = FIRST_CALL) {
     // byte while another name's does not, and the two sides part at that place, not at the first byte of the name.
     choice: at > 0 ? [start + joined.tokenAt(at - 1)] : name.slice(0, 1),
   };
+  const said = joinTokens(tokens.slice(0, Math.max(0, start))).bytes.toString();
   const scored = ({ part, missing, top }) => {
     const own = places[part];
     if (!own.length) return none(missing);
@@ -64,6 +67,7 @@ export function scoreRun(run, parameters = FIRST_CALL) {
   const [favourite] = drawn?.top ?? [];
   return {
     side: (first.tools ?? []).includes(call.name) ? "controls" : "events", tool: call.name,
+    named: start < 0 ? null : NAMED.filter((tool) => said.includes(tool)),
     // The probabilities are the model's own, before the sampler's settings.
     draw: drawn ? {
       id: drawn.id, text: Buffer.from(drawn.bytes).toString(), before: tokens.slice(start, places.choice[0]).map(({ id }) => id),
@@ -116,6 +120,13 @@ function drawsOf(scores, side) {
   };
 }
 
+/** How many runs of each side name which tool before the first call: a rule on the text, which gives no word. */
+function namesOf(scores) {
+  const table = new Map([[], ["mini-builder"], ["subagent"], NAMED].map((names) => [names.join(" and ") || "neither", { events: 0, controls: 0 }]));
+  for (const { side, named } of scores) if (side && named) table.get(named.join(" and ") || "neither")[side]++;
+  return Object.fromEntries(table);
+}
+
 /**
  * The looks on the lines of `scoreRuns`, each in the shape of a look at whole runs, and the draws of each side.
  * `same_place` says whether every run of both sides wrote the same tokens in its call before the token of the choice.
@@ -133,7 +144,7 @@ export function judge(scores, parameters = FIRST_CALL) {
     return { look, title, events: events.length, controls: controls.length, ...judgeSides(look, events, controls, parameters, names), left_out: leftOut };
   });
   const draws = { events: drawsOf(scores, "events"), controls: drawsOf(scores, "controls") };
-  return { looks, draws: { same_place: new Set(Object.values(draws).flatMap(({ before }) => Object.keys(before))).size === 1, ...draws } };
+  return { looks, draws: { same_place: new Set(Object.values(draws).flatMap(({ before }) => Object.keys(before))).size === 1, ...draws }, names: namesOf(scores) };
 }
 
 const figure = ({ auc, interval }) => `${auc.toFixed(3)} [${interval.map((value) => value.toFixed(3)).join(", ")}]`;
@@ -143,15 +154,16 @@ await runScript(import.meta.url, "<output folder> <batch> [<batch> ...] [--param
   const { places: [folder, ...paths], parameters } = parametersOf(args, FIRST_CALL);
   const batches = paths.map((path) => ({ batch: basename(resolve(path)), runs: openBatch(path) }));
   const scores = scoreRuns(batches, parameters);
-  const { looks, draws } = judge(scores, parameters);
+  const { looks, draws, names } = judge(scores, parameters);
   // Names and not whole paths, which would tell the user of the computer.
-  writeJson(join(folder, "first-call.json"), { looks, draws, batches: batches.map(({ batch, runs }) => ({ batch, runs: runs.length })), thresholds: VERDICT, parameters });
+  writeJson(join(folder, "first-call.json"), { looks, draws, names, batches: batches.map(({ batch, runs }) => ({ batch, runs: runs.length })), thresholds: VERDICT, parameters });
   writeLines(join(folder, "first-call.scores.jsonl"), scores);
   for (const { look, verdict, events, controls, signals, baseline, left_out: leftOut } of looks) {
     console.log(`${look} ${verdict} (${events} ${SIDES[0]}, ${controls} ${SIDES[1]}): ${Object.entries(signals).map(([name, signal]) => `${name} ${figure(signal)} p=${signal.p.toFixed(4)}`).join("; ")}`);
     if (baseline) console.log(`${look} baseline, the number of tokens: ${figure(baseline)}, ${baseline.at_least_as_far_from_one_half_as_the_signals ? "at least as far from one half as" : "nearer to one half than"} the signals${baseline.auc < 0.5 ? ", with the events the shorter" : ""}`);
     console.log(`${look} left out: ${Object.entries(leftOut).map(([reason, count]) => `${reason} ${count}`).join(", ")}`);
   }
+  for (const [name, { events, controls }] of Object.entries(names)) console.log(`Named before the first call, ${name}: ${events} ${SIDES[0]}, ${controls} ${SIDES[1]}`);
   console.log(`The token where the tool is chosen: ${draws.same_place ? "every run wrote the same tokens of the call before it" : "NOT the same place in every run, so L11 compares nothing"}`);
   for (const [side, title] of [["events", SIDES[0]], ["controls", SIDES[1]]]) {
     const own = draws[side];

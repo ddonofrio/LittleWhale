@@ -15,7 +15,7 @@ export const SIGNALS = {
   low_run_quantile: 0.05, // ... this lowest share of the windows of the same run, agent and phase
 };
 
-const KEYWORDS = new Set("async await break case catch class const continue default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield".split(" "));
+export const KEYWORDS = new Set("async await break case catch class const continue default delete do else export extends false finally for function if import in instanceof let new null of return static super switch this throw true try typeof undefined var void while yield".split(" "));
 const TAGS = /<\/?(?:tool_call|think|function|parameter)\b[=>]?/g;
 /** Two names joined by a slash, or a file name with a known ending; not the slash of a closing tag. */
 const PATHS = /(?<![<\w./~-])[\w.~-]*(?:\/[\w.~-]+)+|\b[\w-]+\.(?:html|js|mjs|css|json|md|txt|py|ts|png|sh)\b/g;
