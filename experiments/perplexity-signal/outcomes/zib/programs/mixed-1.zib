@@ -1,0 +1,9 @@
+set n 5
+rep n / 2
+if n
+put n * 2 - 9
+end
+set n n - 1
+end
+put n
+put k - 10

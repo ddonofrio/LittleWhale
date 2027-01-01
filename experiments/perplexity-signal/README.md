@@ -8,7 +8,7 @@ An experiment: while an agent works, does the model's own uncertainty about each
 | [`tasks/`](tasks/README.md) | What the user asks in a run: Pong, small programs in seven languages, an interpreter, a queue for many threads. Go there to choose a task or to add one. |
 | `recorder/` | The recording proxy and the replay of a recorded run, described [below](#recording). The launcher uses both; go there to record something else. |
 | [`analysis/`](analysis/README.md) | What reads the recordings. Go there once a run is recorded. |
-| [`outcomes/`](outcomes/README.md) | The script that plays each run's game in a headless browser and answers the checklist. Go there to decide what became of a run. |
+| [`outcomes/`](outcomes/README.md) | The scripts that decide what became of a run: one plays Pong in a headless browser, one builds and runs the programs of the other tasks. Go there once a run is recorded and before its analysis. |
 | [`quantization/`](quantization/README.md) | The script that stores coarser weights of the model in the form LWIE loads. Go there to record the model with more quantization damage. |
 
 On the Apple machine, follow [RUNBOOK.md](RUNBOOK.md): the commands in order, what each prints, and what to do when one fails.

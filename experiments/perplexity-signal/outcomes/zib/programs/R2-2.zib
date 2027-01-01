@@ -1,0 +1,8 @@
+set n 3
+rep n
+set n n + 1
+put n
+end
+rep 0
+put 50
+end

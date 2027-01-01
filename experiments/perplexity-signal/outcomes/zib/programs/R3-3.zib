@@ -1,0 +1,15 @@
+if 1
+put 1
+if 2
+put 2
+end
+put 3
+end
+if 0
+put 4
+if 5
+put 5
+end
+put 6
+end
+put 7

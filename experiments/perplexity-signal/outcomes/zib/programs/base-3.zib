@@ -1,0 +1,13 @@
+
+set x 3
+
+put x
+set x x + 1
+
+
+put x
+set y x * x
+set x 100
+put y
+put x
+

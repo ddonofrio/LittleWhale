@@ -1,0 +1,6 @@
+put a
+set a 3
+put a
+set b c
+put b
+put d * 2

@@ -1,0 +1,3 @@
+set total total + 5
+put total
+put other + 1

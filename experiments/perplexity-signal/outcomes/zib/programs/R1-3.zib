@@ -1,0 +1,6 @@
+set a 0 - 6
+set b a * 7
+put b
+put a + 6
+put a + 5
+put a + 10

@@ -1,0 +1,7 @@
+if 0 - 2
+put 1
+end
+if 0 - 3
+put 2
+end
+put 9

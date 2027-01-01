@@ -1,0 +1,8 @@
+set a 0 - 7
+set b a / 2
+put b + 10
+set c 0 - 2
+set d 7 / c
+put d + 10
+put a / c
+put 100000000000000000001 / 2

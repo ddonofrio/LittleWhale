@@ -1,0 +1,4 @@
+put 5 / 0
+set z 4 - 4
+put 9 / z
+put 0 / 5

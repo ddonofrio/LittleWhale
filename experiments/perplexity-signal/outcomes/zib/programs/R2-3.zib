@@ -1,0 +1,11 @@
+set c 0
+rep 0 - 4
+set c c + 1
+rep 1
+set c c + 10
+end
+end
+put c
+rep 0 - 1
+put 60
+end

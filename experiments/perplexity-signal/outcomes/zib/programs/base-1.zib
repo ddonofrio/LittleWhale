@@ -1,0 +1,7 @@
+set a 5
+put a
+put 12
+set big 123456789012345678901234567890
+put big
+set a 41
+put a

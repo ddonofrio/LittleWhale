@@ -1,0 +1,4 @@
+put 20 - 2 * 3 + 4
+set a 3
+set b a * a + a * 2
+put b

@@ -1,0 +1,10 @@
+put 2 + 3
+put 9 - 4
+put 6 * 7
+put 8 / 2
+put ( 3 + 4 )
+set a 20
+set b 4
+put a - b
+put a / b
+put 5 - 5

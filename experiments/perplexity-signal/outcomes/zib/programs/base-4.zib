@@ -1,0 +1,13 @@
+set n 4
+if n
+put 1
+if 2
+put 2
+set n n + 6
+end
+put n
+if 8
+end
+put 3
+end
+put 4

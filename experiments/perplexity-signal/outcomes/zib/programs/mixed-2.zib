@@ -1,0 +1,16 @@
+set a b * 2 - 3
+put a
+rep a
+if a + 1
+put a / 2
+end
+if a
+put 99
+end
+end
+rep 1
+set s s + 10 / 4
+end
+put s
+put 8 / 0 + 2
+put ( 8 / 0 ) + 2

@@ -1,0 +1,9 @@
+if 4
+put 1
+end
+if 3
+put 2
+end
+if 0
+put 3
+end

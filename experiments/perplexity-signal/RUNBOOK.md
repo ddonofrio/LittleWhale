@@ -134,6 +134,24 @@ cd .. && tar czf batch-1.tgz batch-1         # the copy to take along
 
 Open each `run-N/environment/pong.html` in a browser once. The analysis needs no model and can be done elsewhere: [analysis/README.md](analysis/README.md).
 
+## 8. Other tasks
+
+The small programs, `zib` and `bqueue` are recorded with the command of step 5 and `--task <code>`, one batch for each task, one batch after another. `--first-run` gives every batch numbers of its own, since a run's number is its seed and the analysis takes no name twice:
+
+```sh
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task hello-python --runs 5 --first-run 1001 --no-replay --batch ~/perplexity/hello-python
+node experiments/perplexity-signal/outcomes/check-task.mjs ~/perplexity/hello-python > ~/perplexity/hello-python.outcomes.jsonl
+```
+
+Before the first batch see which languages this Mac has; one that says nothing but an error is left out of the plan:
+
+```sh
+for tool in python3 node java cc c++ rustc bash; do echo "$tool: $($tool --version 2>&1 | head -1)"; done
+node --test experiments/perplexity-signal/outcomes/*.test.mjs      # no failure; a skipped test names what is missing
+```
+
+The check prints a line for each run, such as `run-1001: passed` or `run-1002: failed: output`. It does not load the model and takes seconds for a small program, up to two minutes for an interpreter that hangs, and up to four for a queue that blocks in every case. Give it when no run is being recorded, since one job at a time is the rule of this Mac. `undecided: no-sanitizer` means that Apple's thread sanitizer did not run: `notes.sanitizer` in the line says why **(unverified)**. What the fields mean is in [outcomes/README.md](outcomes/README.md#the-other-tasks).
+
 ## When a step fails
 
 The reason is the line that starts with `stopped:`, also in `launcher.log` of the batch.
