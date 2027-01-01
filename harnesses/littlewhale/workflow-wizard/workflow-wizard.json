@@ -10,6 +10,7 @@
     "tool-call-timeout": {"toolTimeout": null},
     "tool-presentation": {"toolPresentation": "native"},
     "tool-aliases": {"aliases":[]},
+    "strict-tools": {"strictTools": "adaptive"},
     "text-tool-calls": {"textToolCalls": true, "maxTextCallsPerStep": 8},
     "tool-call-repair": {"repairToolNames": "off", "repairArguments": "fail-turn"},
     "output-sanitizer": {"rules":[]},
