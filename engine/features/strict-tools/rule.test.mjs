@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { problemsOfFeature } from "../../definition/options.mjs";
 import feature, { PLUGIN } from "./feature.mjs";
-import { afterAnswer, afterFailure, declaredStrict, hasStrictTools, isBadRequest, sendsStrict, withStrictTools } from "./rule.mjs";
+import { afterAnswer, afterFailure, afterGivenUp, declaredStrict, hasStrictTools, isBadRequest, sendsStrict, withStrictTools } from "./rule.mjs";
 import { FIELD, strictToolsTransform } from "./transforms.mjs";
 
 const tool = (name, extra = {}) => ({ type: "function", function: { name, description: "d", parameters: { type: "object", properties: {} }, ...extra } });
@@ -92,4 +92,12 @@ test("an answer to the try teaches that the model takes no strict tools; any oth
   assert.deepEqual(afterAnswer(trying, "b"), { learned: trying, refused: false });
   assert.deepEqual(afterAnswer(null, "a"), { learned: null, refused: false });
   assert.deepEqual(afterAnswer({ state: "off" }, "a"), { learned: { state: "off" }, refused: false });
+});
+
+test("a try that ended with no answer teaches nothing, and another's try goes on", () => {
+  const trying = { state: "trying", session: "side:1", at: "1" };
+  assert.equal(afterGivenUp(trying, "side:1"), null);
+  assert.deepEqual(afterGivenUp(trying, "a"), trying);
+  assert.deepEqual(afterGivenUp({ state: "off" }, "side:1"), { state: "off" });
+  assert.equal(afterGivenUp(undefined, "side:1"), null);
 });

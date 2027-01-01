@@ -1,5 +1,5 @@
 // The strict-tools gateway transform: `strict: true` on the tools of a Chat Completions request that the plugin
-// marked (the request field `strictTools`), so a request no listener can send again without it is left as it is.
+// marked (the request field `strictTools`), and on no other: a model that refuses strict tools is not sent them.
 import { isChatCompletions } from "../../gateway/request-fields.mjs";
 import { withStrictTools } from "./rule.mjs";
 
