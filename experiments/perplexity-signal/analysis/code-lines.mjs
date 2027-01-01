@@ -1,7 +1,7 @@
 // The lines of a task's file as the model wrote them: which are code, of what kind, how alike two are, and the largest
 // values among the tokens of each. Used by the looks at the lines of a program.
 
-import { languageOf, scriptsIn, stringsIn } from "./languages.mjs";
+import { docstringsIn, freeTextIn, languageOf, scriptsIn, stringsIn } from "./languages.mjs";
 import { joinTokens, generatedWithTop } from "./records.mjs";
 import { classesOf } from "./signals.mjs";
 import { checkGenerated } from "./soundness.mjs";
@@ -15,19 +15,23 @@ const HASH = /(?:^|[ \t])#/;
 /** The text of a line that is compared with another's: without the comment at its end, white space as one space. */
 const likeOf = (text, tail) => text.split(tail === "#" ? HASH : tail)[0].replace(/\s+/g, " ").trim();
 
+/** Whether a place lies in one of some places `[from, to]`. */
+const within = (places, at) => places.some(([from, to]) => at >= from && at < to);
+
 /**
- * The lines of a file, `{number, text, code, kind, like}`. A line of code is no comment and says something; in HTML it
- * also lies inside a script element and is no tag.
+ * The lines of a file, `{number, text, code, kind, like}`. A line of code is no comment, belongs to no docstring and says
+ * something; in HTML it also lies inside a script element and is no tag.
  */
 export function linesOfText(content, language = "html") {
   const inside = language === "html" ? scriptsIn(content) : [[0, Infinity]];
+  const docstrings = docstringsIn(content, language);
   const { comment, tail } = languageOf(language);
   let at = 0;
   return content.split("\n").map((line, index) => {
     const first = at + line.search(/\S|$/);
     at += line.length + 1;
     const text = line.trim();
-    const code = inside.some(([from, to]) => first >= from && first < to) && !comment.test(text) && /[\p{L}\p{N}_]/u.test(text);
+    const code = within(inside, first) && !within(docstrings, first) && !comment.test(text) && /[\p{L}\p{N}_]/u.test(text);
     return { number: index + 1, text, code, kind: kindOf(text, language), like: likeOf(text, tail) };
   });
 }
@@ -131,18 +135,21 @@ export function writesOf(run) {
 /**
  * Every token of the first whole write of a run, white space and comments with the rest: `{writes, request, lines,
  * tokens}`, where `writes` counts the whole writes and a token has its `line`, from 0. Null for a run without one. A token
- * that begins inside a string literal has the class `string`.
+ * that begins inside a string literal has the class `string`, and one that begins inside a comment or a docstring is `free`.
  */
 export function firstWriteOf(run) {
   const { language } = run.task;
   const writes = contentsOf(run);
   if (!writes.length) return null;
   const [write] = writes;
-  const strings = stringsIn(write.text.slice(write.from, write.to), language);
-  const quoted = (at) => strings.some(([from, to]) => at - write.from >= from && at - write.from < to);
+  const text = write.text.slice(write.from, write.to);
+  const [strings, freeText] = [stringsIn(text, language), freeTextIn(text, language)];
   return {
     writes: writes.length, request: write.request, lines: linesOfText(write.content, language),
-    tokens: placedIn(write, language).map((token) => (said(token).trim() && quoted(token.at) ? { ...token, class: "string" } : token)),
+    tokens: placedIn(write, language).map((token) => {
+      const inOneOf = (places) => said(token).trim() !== "" && within(places, token.at - write.from);
+      return { ...token, class: inOneOf(strings) ? "string" : token.class, free: inOneOf(freeText) };
+    }),
   };
 }
 

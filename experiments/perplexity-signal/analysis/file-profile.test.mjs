@@ -2,6 +2,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +56,34 @@ test("the first whole write gives the figures of a run: of all tokens, of the li
   assert.deepEqual(run.largest[1], { text: "Hi", class: "string", line: 2, line_text: "print(\"Hi #\")", entropy: 2, surprisal: 4, rank: 3, favourite: "Hello" });
 });
 
+test("free text stands apart from code: docstrings, comment lines and the comment at the end of a line", () => {
+  const lines = [
+    [["\"\"\"", 0.1], ["Reads", 9, 2], [" é", 8]],
+    [["  it", 7], [".\"\"\"", 0.2]],
+    [["#", 0.3], [" note", 6]],
+    [["x", 1], [" =", 0.4], [" \"", 0.5], ["a", 2], ["#b", 0.6], ["\"", 0.7], [" ", 0.8], [" #", 0.9], [" why", 5]],
+    [["y", 3], [" =", 0.1], [" \"\"\"", 0.2], ["text", 4], ["\"\"\"", 0.3]],
+  ];
+  for (const number of [1, 2]) writeProgram(place("prose"), number, "hello-python", [lines]);
+  const { runs: [run], summary } = profile(open("prose", [[1, "yes"], [2, "no"]]), quick);
+  assert.deepEqual([run.lines, run.code_lines, run.tokens, run.code.tokens, run.prose.tokens], [5, 2, 25, 11, 9]);
+  close(run.prose.entropy.mean, (0.1 + 9 + 8 + 7 + 0.2 + 0.3 + 6 + 0.9 + 5) / 9);
+  close(run.prose.surprisal.largest, 18);
+  close(run.prose.off_favourite, 1 / 9);
+  assert.deepEqual(Object.keys(run.prose), Object.keys(run.code));
+  const counts = (classes) => Object.fromEntries(Object.entries(classes).map(([name, { tokens }]) => [name, tokens]));
+  assert.deepEqual(counts(run.code_by_class), { names: 2, numbers: 0, keywords: 0, punctuation: 2, string: 7, other: 0 });
+  // The figures over all tokens still hold the free text.
+  assert.deepEqual(counts(run.by_class), { names: 4, numbers: 0, keywords: 0, punctuation: 4, string: 12, other: 5 });
+  assert.deepEqual(run.largest.map(({ text }) => text), ["Reads", " é", "  it", " note", " why"]);
+  assert.deepEqual(run.largest_in_code.map(({ text, class: name, line }) => [text, name, line]), [["text", "string", 5], ["y", "names", 5], ["a", "string", 4], ["x", "names", 4], ["\"", "string", 4]]);
+  assert.deepEqual(Object.keys(run.largest_in_code[0]), Object.keys(run.largest[0]));
+  assert.deepEqual(summary.all.prose.tokens, { median: 9, smallest: 9, largest: 9 });
+  assert.deepEqual(summary.all.code_by_class.names.entropy.mean, { median: 2, smallest: 2, largest: 2 });
+  const { names, string, punctuation } = summary.all.pooled_code_by_class;
+  assert.deepEqual([names, string.tokens, string.share_of_the_largest, punctuation.share_of_the_largest], [{ tokens: 4, mean_entropy: 2, share_of_the_largest: 0.4 }, 14, 0.6, 0]);
+});
+
 test("the summary gives the median, the smallest and the largest over runs, apart by outcome, and the classes pooled", () => {
   const program = (entropy, word = "x") => [[[word, entropy], ["()", 0]]];
   [1, 2, 6].forEach((entropy, at) => writeProgram(place("three"), at + 1, "hello-python", [program(entropy, at ? "x" : "if")]));
@@ -97,4 +126,18 @@ test("the script writes one JSON object, and the profile of a game of Pong needs
   assert.equal(status, 0, stderr);
   const { task, batches, runs } = JSON.parse(stdout);
   assert.deepEqual([task, batches[0].runs, runs[0].code_lines, runs[0].by_class.string.tokens], ["pong", 1, 1, 4]);
+});
+
+test("the figures of a game of Pong that were there before free text was told apart are what they were", () => {
+  const lines = [["<!--", [" page", 6], " -->"], ["// out"], ["<script>"], ["//", [" ball", 5]], ["let", [" x", 1], " =", " 1", ";", " //", [" why", 4]], ["/*", [" a", 3], " */"], ["draw", "('", ["http", 2], "://", "b", "');"], ["</script>"]];
+  writeProgram(place("bound"), 1, "pong", [lines]);
+  writeLines(place("bound.jsonl"), [{ run: 1, file: true, loads: "yes" }]);
+  const { runs: [run], summary: { all } } = profile(batchesOf([place("bound"), place("bound.jsonl")], {}).batches, quick);
+  const { code_by_class: byClass, prose, largest_in_code: most, ...before } = run;
+  const { code_by_class: spread, prose: spreadOfProse, pooled_code_by_class: pooled, ...summary } = all;
+  // Taken with the code as it was before.
+  assert.equal(createHash("sha256").update(JSON.stringify([before, summary])).digest("hex"), "28b343fa885ae55c8fb5109512573600a926b1aa9bc1bae537d17275ed56e8c3");
+  // The comments inside the script alone; the address ends the scored part of its line and is no comment.
+  assert.deepEqual([before.code.tokens, prose.tokens, most.map(({ text }) => text)], [8, 7, ["http", " x", "let", " =", " 1"]]);
+  assert.ok(byClass && spread && spreadOfProse && pooled);
 });

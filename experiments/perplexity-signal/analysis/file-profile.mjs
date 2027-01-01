@@ -1,6 +1,6 @@
 // What the model's doubt looks like over a whole program: the figures of the first whole write of the task's file in each
-// run, over all its tokens, over its lines of code and by class of token, the tokens it was least sure of, and the same
-// over the runs that pass and those that fail. Beside them, failed against passed runs by the scores of L6.
+// run, over all its tokens, over its lines of code, over its free text and by class of token, the tokens it was least sure
+// of, and the same over the runs that pass and those that fail. Beside them, failed against passed runs by the scores of L6.
 
 import { CLASSES, firstWriteOf, shown } from "./code-lines.mjs";
 import { batchesOf, batchesRead, classedOf } from "./line-marks.mjs";
@@ -17,7 +17,7 @@ export const PROFILE = { ...ofWholeRuns, largest: 5, least_runs: 20, least_side:
 const SIGNALS = ["entropy", "surprisal"];
 /** The classes of the looks at lines, the strings, and `other`: white space and paths outside a string. */
 export const ALL_CLASSES = [...CLASSES, "string", "other"];
-const SUMMED = ["tokens", "lines", "code_lines", ...SIGNALS, "off_favourite", "code", "by_class"];
+const SUMMED = ["tokens", "lines", "code_lines", ...SIGNALS, "off_favourite", "code", "by_class", "code_by_class", "prose"];
 
 /** The figures of some tokens. Without tokens every figure but their number is null. */
 function figuresOf(tokens, parameters) {
@@ -33,17 +33,27 @@ function profileOf(run, parameters) {
   const write = firstWriteOf(run);
   if (!write) return { figures: { writes: 0 }, tokens: [] };
   const { writes, request, lines } = write;
-  const tokens = write.tokens.map((token) => ({ ...shown(token), class: token.class ?? "other", line: token.line, code: token.scored && lines[token.line].code }));
-  const most = tokens.toSorted((a, b) => b.entropy - a.entropy).slice(0, parameters.largest);
+  const tokens = write.tokens.map((token) => {
+    const code = token.scored && lines[token.line].code;
+    return { ...shown(token), class: token.class ?? "other", line: token.line, code, prose: token.free && !code };
+  });
+  const inCode = tokens.filter(({ code }) => code);
+  const mostOf = (some) => some.toSorted((a, b) => b.entropy - a.entropy).slice(0, parameters.largest);
+  const byClass = (some) => Object.fromEntries(ALL_CLASSES.map((name) => [name, figuresOf(some.filter((token) => token.class === name), parameters)]));
+  const listed = (some) => some.map(({ text, class: name, line, entropy, surprisal, rank, favourite }) => ({ text, class: name, line: line + 1, line_text: lines[line].text, entropy, surprisal, rank, favourite }));
+  const [most, mostInCode] = [mostOf(tokens), mostOf(inCode)];
   return {
-    tokens, most,
+    tokens, most, inCode, mostInCode,
     figures: {
       writes, request, lines: lines.length, code_lines: lines.filter(({ code }) => code).length, impossible_values: write.tokens.filter((token) => checkGenerated(token).length).length,
       ...figuresOf(tokens, parameters),
       // As the looks at lines score them: without white space and without the comment at the end of a line.
-      code: figuresOf(tokens.filter(({ code }) => code), parameters),
-      by_class: Object.fromEntries(ALL_CLASSES.map((name) => [name, figuresOf(tokens.filter((token) => token.class === name), parameters)])),
-      largest: most.map(({ text, class: name, line, entropy, surprisal, rank, favourite }) => ({ text, class: name, line: line + 1, line_text: lines[line].text, entropy, surprisal, rank, favourite })),
+      code: figuresOf(inCode, parameters),
+      by_class: byClass(tokens),
+      code_by_class: byClass(inCode),
+      // The words of comments and docstrings; a token is never in both this and `code`.
+      prose: figuresOf(tokens.filter(({ prose }) => prose), parameters),
+      largest: listed(most), largest_in_code: listed(mostInCode),
     },
   };
 }
@@ -56,16 +66,21 @@ function spreadOf(figures) {
   return { median: median(values), smallest: quantile(values, 0), largest: quantile(values, 1) };
 }
 
+/** The tokens of all runs by class, and how many of each run's least sure ones, `most`, are of it. */
+function pooledOf(tokens, most) {
+  const classes = Map.groupBy(tokens, (token) => token.class);
+  return Object.fromEntries(ALL_CLASSES.map((name) => [name, {
+    tokens: classes.get(name)?.length ?? 0, mean_entropy: mean((classes.get(name) ?? []).map(({ entropy }) => entropy)),
+    share_of_the_largest: mean(most.map((token) => Number(token.class === name))),
+  }]));
+}
+
 function summaryOf(profiles) {
   if (!profiles.length) return { runs: 0 };
-  const tokens = Map.groupBy(profiles.flatMap((profile) => profile.tokens), (token) => token.class);
-  const most = profiles.flatMap((profile) => profile.most);
   return {
     runs: profiles.length, ...spreadOf(profiles.map(({ figures }) => Object.fromEntries(SUMMED.map((name) => [name, figures[name]])))),
-    pooled_by_class: Object.fromEntries(ALL_CLASSES.map((name) => [name, {
-      tokens: tokens.get(name)?.length ?? 0, mean_entropy: mean((tokens.get(name) ?? []).map(({ entropy }) => entropy)),
-      share_of_the_largest: mean(most.map((token) => Number(token.class === name))),
-    }])),
+    pooled_by_class: pooledOf(profiles.flatMap(({ tokens }) => tokens), profiles.flatMap(({ most }) => most)),
+    pooled_code_by_class: pooledOf(profiles.flatMap(({ inCode }) => inCode), profiles.flatMap(({ mostInCode }) => mostInCode)),
   };
 }
 

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { kindOf, linesOfText } from "./code-lines.mjs";
-import { LANGUAGES, stringsIn } from "./languages.mjs";
+import { LANGUAGES, freeTextIn, stringsIn } from "./languages.mjs";
 import { TASKS } from "../tasks/tasks.mjs";
 
 /** Lines of each language by the kind they have. */
@@ -106,6 +106,29 @@ test("the comment at the end of a line is no part of what two lines are compared
   assert.equal(like("x  = 7 // 2  # half", "python"), "x = 7 // 2");
   assert.equal(like("echo $# ${#x} \"#fff\" a#b # four", "bash"), "echo $# ${#x} \"#fff\" a#b");
   assert.equal(like("int x; // one", "cpp"), "int x;");
+});
+
+test("a triple-quoted string that is a statement of its own is no code in Python, on one line and over several", () => {
+  const code = (text, language = "python") => linesOfText(text, language).filter((line) => line.code).map(({ number }) => number);
+  assert.deepEqual(code('"""One line."""\nx = 1\ndef f():\n    \'\'\'First.\n\n    Second: x = 1\n    \'\'\'  # noted\n    return x'), [2, 3, 8]);
+  for (const prefix of ["r", "R", "u", "b", "f", "Rb"]) assert.deepEqual(code(`${prefix}"""a\nb"""\r\nx`), [3], prefix);
+  // Quotes, a comment and brackets inside it, and one after the other.
+  assert.deepEqual(code('"""a "b" # (c\n[d"""\n"""e"""\nx = 1'), [4]);
+  // A part of a larger statement, whatever stands on its own line.
+  for (const text of ['x = """a\nb"""', 'return """a\nb"""', 'f(\n"""a"""\n)', 'x = [  # (\n  """a""",\n  """b"""\n]', 'x = \\\n"""a"""', '"""a""".strip()', '"""a""" """b"""', 'def f(): """a"""']) {
+    assert.deepEqual(code(text), linesOfText(text, "python").filter((line) => /\w/.test(line.text)).map(({ number }) => number), text);
+  }
+  // One between single marks is code, and so is one that is never closed, and the text blocks of Java.
+  assert.deepEqual(code("'a'\n\"b\"\n\"\"\"c\nd"), [1, 2, 3, 4]);
+  assert.deepEqual(code('"""\na\n"""', "java"), [2]);
+});
+
+test("the free text of a file is its comments and docstrings, and in HTML the comments of the scripts alone", () => {
+  const free = (text, language) => freeTextIn(text, language).map(([from, to]) => text.slice(from, to));
+  assert.deepEqual(free('"""Doc # a"""\n# b\nx = "# c"  # d \'e\'\ny = """f"""', "python"), ['"""Doc # a"""', "# b", "# d 'e'"]);
+  assert.deepEqual(free("# a\necho \\# $# '# b' # c", "bash"), ["# a", "# c"]);
+  assert.deepEqual(free("// a\nx(\"// b\"); /* c\nd */", "cpp"), ["// a", "/* c\nd */"]);
+  assert.deepEqual(free("// a\n<!-- b --><script>\n// c\nx = 'http://d'; // e\n</script>// f", "html"), ["// c", "// e"]);
 });
 
 /** The string literals of a text. */

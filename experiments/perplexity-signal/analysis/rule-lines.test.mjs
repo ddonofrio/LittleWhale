@@ -53,6 +53,12 @@ test("a rule line is compared with the like lines of its write that decide no ru
   assert.deepEqual(result.lines[2], { run: "run-1", rule: "R3", broken: true, line: 3, text: "v2 = 2", request: 1, entropy: 5, surprisal: 10, like_lines: 4, left_out: null, drawn: "v2", rank: 2, favourite: "usual" });
 });
 
+test("a line of a docstring is neither a rule line nor a like line", () => {
+  const lines = [...assignments(3, 1, 2, 4), [["\"\"\"", 9]], ...assignments(8, 8), [["\"\"\"", 9]]];
+  const [{ lines: scored }] = programs("docstring", [[1, [lines], { R1: [1], R2: [6] }, "yes"]]);
+  assert.deepEqual([...scored.values()].map(({ left_out: why, controls }) => [why, controls?.map(({ number }) => number)]), [[null, [2, 3, 4]], ["no_code", undefined]]);
+});
+
 test("a rule line is scored in the first whole write that holds it", () => {
   const [{ lines }] = programs("writes", [[1, [assignments(1, 2, 3, 4, 5), [...assignments(0, 0, 0, 0, 0), [["late", 1], "()"]]], { R1: [5], R2: [6] }, "yes"]]);
   assert.deepEqual([...lines.values()].map(({ number, request, entropy }) => [number, request, entropy]), [[5, 1, 5], [6, 2, 1]]);

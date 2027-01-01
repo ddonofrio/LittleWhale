@@ -45,7 +45,7 @@ node fault-line.mjs --task bqueue --machine --explore <work>/machine-lines <batc
 `--task` says which file is looked for and in which language it is read; without it the task is Pong. A batch whose manifest names another task is refused. An output of another task says so under `task`, and its words *game* and `games` then mean the task's program. The looks and their parameters are the same, with these differences:
 
 - **The file.** A write counts when the last part of its path is the file's name, so `test_zib.py` is no write of `zib.py`. For Pong it is enough that the path ends in the name.
-- **The lines of code.** Every line that is no comment and holds a letter, a digit or an underscore. A comment line begins with `#` in Python and Bash, and with `//`, `/*` or a `*` that white space, `/` or the end of the line follows in the others, so that `*slot = value;` is code.
+- **The lines of code.** Every line that is no comment and holds a letter, a digit or an underscore. A comment line begins with `#` in Python and Bash, and with `//`, `/*` or a `*` that white space, `/` or the end of the line follows in the others, so that `*slot = value;` is code. A docstring of Python is no code either, on any of its lines: a string between `"""` or `'''`, with or without a prefix such as `r`, that is a whole statement. Only a comment may share its lines, and a string inside a bracket, after a `\` at the end of the line above, or beside anything else, such as `x = """..."""`, stays code.
 - **The comment at the end of a line.** It begins at a `#` at the start of the line or after white space in Python and Bash, and at `//` in the others. Inside a string that ends the scored part of the line too.
 - **The kinds of a line** have the same names, each with the patterns of its language in [`languages.mjs`](languages.mjs): `import`, `control`, `function` (the header of a function, a class or a type), `declaration` (with a keyword or a type), `assignment`, `call` and `other`. They are tried in this order. `listener` is Pong's alone. In C and C++ a line that begins with `#` is an `import` when it includes a file, and otherwise `other`. In Bash a command is a `call`.
 - **The keywords** that divide `syntax` are those of the language.
@@ -85,11 +85,13 @@ It reads the first whole write of the task's file in each run.
 |---|---|
 | `runs_with_a_write`, `runs_with_several_writes` | How many runs wrote the file whole, and more than once |
 | `runs_with_impossible_values` | The runs whose write holds a value that cannot be, by the check of step 1. They are in `runs` and not in `summary` |
-| `runs` | One object per run: the class of its outcome, its `writes`, and of the first one the `tokens`, `lines`, `code_lines`; of entropy and of surprisal the `mean`, `median`, `upper_tenth` and `largest`; `off_favourite`, the share of the tokens of a rank above 1; the same over `code` and `by_class`; and `largest`, the five tokens of largest entropy |
-| `summary` | For all runs, and for the passed, failed and undecided ones apart: the median over the runs, the smallest and the largest of each of those figures, over the runs that have it; `pooled_by_class`, the mean entropy of all tokens of a class together, and the share of the runs' five largest tokens that are of the class |
+| `runs` | One object per run: the class of its outcome, its `writes`, and of the first one the `tokens`, `lines`, `code_lines`; of entropy and of surprisal the `mean`, `median`, `upper_tenth` and `largest`; `off_favourite`, the share of the tokens of a rank above 1; the same over `code`, `prose`, `by_class` and `code_by_class`; and the five tokens of largest entropy, `largest` of all tokens and `largest_in_code` of those of `code` |
+| `summary` | For all runs, and for the passed, failed and undecided ones apart: the median over the runs, the smallest and the largest of each of those figures, over the runs that have it; `pooled_by_class`, the mean entropy of all tokens of a class together, and the share of the runs' five largest tokens that are of the class; `pooled_code_by_class`, the same over the tokens of `code` and `largest_in_code` |
 | `whole` | Failed against passed runs by the scores of L6, so of the **last** whole write. The area and its interval are those of `whole-runs.mjs`; `area` is null below 20 runs in all or 5 on a side |
 
-The tokens of a write are all of them, white space and comments too. `code` has those that the looks at lines score: on lines of code, without white space and without the comment at the end. The classes are those of step 12, and two more: `string`, for a token whose first visible character lies inside a string literal, its marks included, and `other`, for white space and for a path outside a string. The words of a comment count as `names`.
+The tokens of a write are all of them, white space and comments too. `code` has those that the looks at lines score: on lines of code, without white space and without the comment at the end. The classes are those of step 12, and two more: `string`, for a token whose first visible character lies inside a string literal, its marks included, and `other`, for white space and for a path outside a string. The words of a comment count as `names`, and those of a docstring as `string`, so compare files with more and with fewer comments by `code_by_class`, which has the tokens of `code` alone.
+
+`prose` has the free text: the tokens, without white space, whose first visible character lies in a comment, on a line of its own or at the end of a line of code, or in a docstring, marks included. In HTML only the comments inside a script element count. A comment is found by the scanner that finds the strings, so a `#` or `//` in a string begins none; what follows it on its line is then in neither `code` nor `prose`. No token is in both: one that the looks at lines score, such as those of a `/* */` after code, or of a line in a block comment that does not begin with `*`, stays in `code`.
 
 ## The lines of a rule
 
@@ -191,7 +193,8 @@ Each parameter is written into the output of the script that uses it.
 
 - The class `string` is found by a small scanner, not by a parser: a regular expression of JavaScript or a here-document of Bash that holds a quote can mislead it.
 
-- A docstring of Python counts as code.
+- A docstring of Python is told by its form, not by its place: any triple-quoted string that is a whole statement counts as one. One between single marks (`"..."`), one on the line of its `def`, one joined to another string, and one that is never closed count as code.
+- In the languages with `/* */`, a line inside a block comment that begins with no `*` counts as code.
 - The kinds of a line are told by patterns on one line, not by a parser: a statement over several lines has the kind of each of its lines.
 
 - T1 compares lines of one game and says where in a file the model was unsure, not whether the file fails: the largest value of a whole file did not tell failed games from passed ones in the explored runs.

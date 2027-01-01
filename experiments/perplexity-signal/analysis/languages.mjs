@@ -51,7 +51,8 @@ const scanner = (strings, passed = SLASHES) => new RegExp(`${passed}|(?<string>$
 
 /**
  * `comment`: a line that is one. `tail`: the comment at the end of a line, `//` or a `#` after white space. `kinds`: the
- * kind of a statement by its text, the first that fits. `strings`: see `stringsIn`.
+ * kind of a statement by its text, the first that fits. `strings`: see `stringsIn`. `docstring`: a string literal that is
+ * a comment in all but name when it is a statement of its own; a language without one has none.
  */
 export const LANGUAGES = {
   html: {
@@ -78,6 +79,7 @@ export const LANGUAGES = {
       CALL,
     ],
     strings: scanner(String.raw`(?:(?<!\w)[rRbBuUfF]{1,2}(?=["']))?(?:"""(?:\\[\s\S]|[^\\])*?(?:"""|$)|'''(?:\\[\s\S]|[^\\])*?(?:'''|$)|${inline('"')}|${inline("'")})`, String.raw`#[^\n]*`),
+    docstring: /^[a-z]{0,2}("""|''')[\s\S]*\1$/i,
   },
   javascript: {
     comment: SLASHED, tail: "//", keywords: JAVASCRIPT,
@@ -151,12 +153,46 @@ export const scriptsIn = (content) => [...content.matchAll(/<script\b[^>]*>([\s\
   return [from, from + match[1].length];
 });
 
+/** What the scanner of a language finds in a text, in order: the strings, the comments and the escapes, as `{from, to, text, string}`. */
+const scanned = (text, { strings }, at = 0) => [...text.matchAll(strings)].map((match) => ({ from: at + match.index, to: at + match.index + match[0].length, text: match[0], string: match.groups.string !== undefined }));
+
 /** Where the string literals of a text stand, as places `[from, to]`, each with its marks. */
 export function stringsIn(text, language) {
-  const scan = (part, { strings }, at = 0) => [...part.matchAll(strings)].filter(({ groups }) => groups.string !== undefined).map((match) => [at + match.index, at + match.index + match[0].length]);
+  const scan = (part, known, at) => scanned(part, known, at).filter(({ string }) => string).map(({ from, to }) => [from, to]);
   if (language !== "html") return scan(text, languageOf(language));
   const scripts = scriptsIn(text);
   // The scripts are blanked, so that a place outside them stays what it is.
   const rest = scripts.reduce((left, [from, to]) => left.slice(0, from) + " ".repeat(to - from) + left.slice(to), text);
   return [...scan(rest, LANGUAGES.html), ...scripts.flatMap(([from, to]) => scan(text.slice(from, to), LANGUAGES.javascript, from))].sort((a, b) => a[0] - b[0]);
+}
+
+/**
+ * Where the docstrings of a text stand, as places `[from, to]`: each string literal of the language's `docstring` form that
+ * is a whole statement. Nothing but a comment shares its lines, no bracket is open before it, and the line above does not
+ * go on in it.
+ */
+export function docstringsIn(text, language) {
+  const known = languageOf(language);
+  if (!known.docstring) return [];
+  const places = [];
+  let depth = 0;
+  let last = 0;
+  for (const { from, to, text: own, string } of scanned(text, known)) {
+    const between = text.slice(last, from);
+    for (const char of between) depth = Math.max(0, depth + ("([{".includes(char) ? 1 : ")]}".includes(char) ? -1 : 0));
+    last = to;
+    if (!string || depth || !known.docstring.test(own) || /\\\r?\n[ \t\f]*$/.test(between)) continue;
+    const before = text.slice(text.lastIndexOf("\n", from) + 1, from);
+    const after = text.slice(to).split("\n", 1)[0];
+    if (/^[ \t\f]*$/.test(before) && /^[ \t\f\r]*(?:#.*)?$/s.test(after)) places.push([from, to]);
+  }
+  return places;
+}
+
+/** Where the free text of a file stands, as places `[from, to]`: its comments and docstrings. In HTML the comments of its scripts. */
+export function freeTextIn(text, language) {
+  // A scanner passes over an escape of Bash as over a comment.
+  const comments = (part, known, at) => scanned(part, known, at).filter(({ text: own, string }) => !string && !own.startsWith("\\")).map(({ from, to }) => [from, to]);
+  if (language === "html") return scriptsIn(text).flatMap(([from, to]) => comments(text.slice(from, to), LANGUAGES.javascript, from));
+  return [...comments(text, languageOf(language)), ...docstringsIn(text, language)].sort((a, b) => a[0] - b[0]);
 }
