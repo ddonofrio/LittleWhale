@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { sse, startFakeUpstream, streamPayloads } from "../recorder/fake-upstream.mjs";
+import { taskOf } from "../tasks/tasks.mjs";
 import { startDryModel } from "./dry-model.mjs";
 import { checkLittleWhale, launch, settingsOf } from "./launch.mjs";
 
@@ -176,6 +177,24 @@ test("the replay runs alone, last requests only when asked", async (t) => {
   assert.equal(code, 0, said);
   assert.ok(existsSync(at.run(1, "requests/0001/prompt.jsonl")));
   assert.doesNotMatch(said, /all requests/);
+});
+
+test("a task is chosen by its code, which decides the prompt sent and is written into the manifest and the run", async (t) => {
+  const { url } = await model(t);
+  const sentFor = async (args, { code, file, language, check, prompt }) => {
+    const at = place(["answer"]);
+    const { code: status, said } = await go(at, ["--lwie", url, "--runs", "1", "--no-replay", ...args]);
+    assert.equal(status, 0, said);
+    const { task, settings } = json(join(at.batch, "manifest.json"));
+    assert.deepEqual([task, settings.task], [{ code, file, language, check }, prompt]);
+    assert.deepEqual([json(at.run(1)).task, json(at.run(1)).expected_file], [code, file]);
+    assert.deepEqual(json(at.run(1, "requests/0001/request.json")).messages, [{ role: "user", content: prompt }]);
+    return at;
+  };
+  await sentFor([], taskOf("pong"));
+  const at = await sentFor(["--task", "zib"], taskOf("zib"));
+  assert.match((await go(at, ["--lwie", url, "--runs", "1", "--task", "bqueue"])).said, /begun with other settings/);
+  assert.throws(() => settingsOf(["--batch", "b", "--task", "Write a game"]), /no task Write a game/);
 });
 
 test("the command line wins over the file, and a setting that does not exist is refused", () => {

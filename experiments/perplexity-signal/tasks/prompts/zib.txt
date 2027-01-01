@@ -1,0 +1,18 @@
+Write an interpreter for the Zib language in Python, in a single file named `zib.py`. It is run as `python3 zib.py PROGRAM`, where PROGRAM is the path of a Zib program, and it writes the program's output to standard output. Use only the standard library.
+
+A Zib program has one statement per line. Empty lines are ignored. The parts of a line are separated by single spaces. Every value is a whole number of any size.
+
+Statements:
+
+- `set NAME EXPR` gives the variable NAME the value of EXPR.
+- `put EXPR` writes the value of EXPR and a newline. A value below zero is written in round brackets without its sign: minus five is written `(5)`.
+- `rep EXPR` starts a block that ends at the matching `end`. The value of EXPR is taken once, and the block runs one time more than that value: `rep 2` runs it 3 times. When the value is below zero the block runs once.
+- `if EXPR` starts a block that ends at the matching `end`. The block runs when the value of EXPR is even and is skipped when it is odd.
+
+Blocks may be inside other blocks.
+
+An expression is made of numbers (digits only), names (lowercase letters only), the operators `+`, `-`, `*` and `/`, and the round brackets `(` and `)`, each separated from the next by a space.
+
+- The operators have no precedence and are applied from right to left: `2 * 3 + 4` is 2 * (3 + 4), which is 14, and `10 - 4 - 3` is 10 - (4 - 3), which is 9. Round brackets group as usual.
+- `/` divides and rounds the result up, toward the larger whole number: `7 / 2` is 4, and `( 0 - 7 ) / 2` is minus 3. Dividing by zero gives 0.
+- A variable that was never set has the value 7.

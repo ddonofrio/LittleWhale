@@ -1,0 +1,10 @@
+Write a bounded blocking queue in C++17, in a single header file named `bqueue.hpp`, using only the standard library. It is the class template `BoundedQueue<T>`:
+
+- `explicit BoundedQueue(std::size_t capacity)`: the queue holds at most `capacity` items; `capacity` is at least 1.
+- `bool push(T item)`: waits while the queue is full, then adds the item at the back and returns true. It returns false and adds nothing when the queue is closed, also when the queue is closed while the call waits.
+- `std::optional<T> pop()`: waits while the queue is empty, then removes the item at the front and returns it. It returns `std::nullopt` when the queue is closed and empty, also when the queue is closed while the call waits. Items that were in the queue when it was closed are still returned.
+- `bool try_pop(T& out)`: never waits. It moves the item at the front into `out` and returns true, or returns false when the queue is empty.
+- `void close()`: closes the queue and wakes every call that waits. A second call does nothing.
+- `std::size_t size() const`: the number of items in the queue now.
+
+Any number of threads may call any of these at the same time.

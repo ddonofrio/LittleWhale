@@ -1,6 +1,6 @@
 # Developing the perplexity-signal experiment
 
-How the launcher, the recorder, the analysis, the outcome script, and the quantization script are built and tested. What the launcher and the recorder do and write is in [README.md](README.md), what the analysis does in [its own](analysis/README.md), what the outcome script answers in [its own](outcomes/README.md), and what the quantization script writes in [its own](quantization/README.md); how a change and its pull request are made is in the root [DEVELOPMENT.md](../../DEVELOPMENT.md).
+How the tasks, the launcher, the recorder, the analysis, the outcome script, and the quantization script are built and tested. What the launcher and the recorder do and write is in [README.md](README.md), what a task is in [its own](tasks/README.md), what the analysis does in [its own](analysis/README.md), what the outcome script answers in [its own](outcomes/README.md), and what the quantization script writes in [its own](quantization/README.md); how a change and its pull request are made is in the root [DEVELOPMENT.md](../../DEVELOPMENT.md).
 
 ## Rules
 
@@ -8,6 +8,7 @@ How the launcher, the recorder, the analysis, the outcome script, and the quanti
 - Write the bytes to disk before reading them. Everything derived is read back from the recorded bytes, so a mistake in the parser is mended without a new run.
 - Hide no failure: a check that does not hold, a parser that throws, and a reply that breaks off are all in `meta.json`.
 - LittleWhale does not know the recorder, and neither the recorder nor the launcher imports anything of LittleWhale: the launcher drives it over its HTTP API. Only `chains.e2e.mjs` imports its scripted model server.
+- The prompts of `tasks/` are fixed: a test holds the digest of each, and a changed prompt is a new task ([tasks/README.md](tasks/README.md)).
 - The launcher loses no run: each is on disk before the next one starts, and nothing it started is left running, however it ends.
 - The analysis carries out a procedure that was fixed before any run existed: the five looks, their signals and controls, and the thresholds of the verdict are not parameters. The looks at whole runs, L6 to L8, and at the first call, L9 to L11, were fixed after the pilot, each before any value of what it compares was read, and are bound in the same way. So are the looks at the line of the fault, T1 and T2, which were fixed after the first 249 runs were explored and are judged on later runs alone. A detail the procedure left open is a named parameter with a default, written into every output, and changed only before the values are opened.
 - A statistic is tested against values worked out by hand, and the looks on synthetic recordings with an effect, with none, and with too few events.
@@ -45,7 +46,7 @@ How the launcher, the recorder, the analysis, the outcome script, and the quanti
 ## Tests
 
 ```sh
-node --test "experiments/perplexity-signal/{launcher,recorder,analysis}/*.test.mjs"
+node --test "experiments/perplexity-signal/{tasks,launcher,recorder,analysis}/*.test.mjs"
 LWIE_CHECKOUT=../lwie node --test experiments/perplexity-signal/launcher/chains.e2e.mjs
 PLAYWRIGHT_CORE=<folder of playwright-core> CHROME=<Chrome program> node --test experiments/perplexity-signal/outcomes/check-game.test.mjs
 (cd experiments/perplexity-signal/quantization && python3 -m unittest requantize_test.py)

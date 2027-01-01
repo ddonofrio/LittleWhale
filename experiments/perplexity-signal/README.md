@@ -5,6 +5,7 @@ An experiment: while an agent works, does the model's own uncertainty about each
 | Folder | Contents |
 |---|---|
 | `launcher/` | The one command that starts everything, has Mini Coder do the task, and keeps what it did, described [below](#launching). Go there to run the experiment. |
+| [`tasks/`](tasks/README.md) | What the user asks in a run: Pong, small programs in seven languages, an interpreter, a queue for many threads. Go there to choose a task or to add one. |
 | `recorder/` | The recording proxy and the replay of a recorded run, described [below](#recording). The launcher uses both; go there to record something else. |
 | [`analysis/`](analysis/README.md) | What reads the recordings. Go there once a run is recorded. |
 | [`outcomes/`](outcomes/README.md) | The script that plays each run's game in a headless browser and answers the checklist. Go there to decide what became of a run. |
@@ -16,6 +17,7 @@ On the Apple machine, follow [RUNBOOK.md](RUNBOOK.md): the commands in order, wh
 
 ```sh
 node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --batch ~/perplexity/batch-1
+node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task zib --runs 30 --batch ~/perplexity/zib-1     # another task
 node experiments/perplexity-signal/launcher/launch.mjs --dry --runs 1 --batch /tmp/dry-1        # the same without a model
 node experiments/perplexity-signal/launcher/launch.mjs replay --config experiments/perplexity-signal/launcher/mac.json --batch ~/perplexity/batch-1
 ```
@@ -27,16 +29,16 @@ It needs LittleWhale's Node (24.22.3 or later) and its setup (`npm run setup`). 
 3. for each run, starts LittleWhale's web server on a home of its own, sets up the provider and Mini Coder over the HTTP API, gives it the task in a new folder, and waits for its answer or the time cap; then stops the server and closes the recording;
 4. replays the runs, first the last request of each conversation of every run, then the others. `replay` does this step alone, and goes on where it was stopped.
 
-A run that fails is written down and the next one starts. When LWIE cannot be had, the command ends, and the runs left are still to do: the same command does only the runs without a `run.json`. To repeat a run, move its folder out of the batch first. Ctrl+C keeps the run in progress, marked `interrupted`, and stops what was started; a second Ctrl+C ends everything at once.
+A run that fails is written down and the next one starts. When LWIE cannot be had, the command ends, and the runs left are still to do: the same command does only the runs without a `run.json`. A batch has one task. To repeat a run, move its folder out of the batch first. Ctrl+C keeps the run in progress, marked `interrupted`, and stops what was started; a second Ctrl+C ends everything at once.
 
 | Option | Default | Meaning |
 |---|---|---|
 | `--batch` | required | The folder of the batch |
 | `--config` | none | A JSON file with any of these options by name; the command line wins. `lwie-repo` is told from the file's own folder. [`launcher/mac.json`](launcher/mac.json) is the one for the Apple machine |
-| `--dry` | off | A model that plays Mini Coder's team with fixed answers takes LWIE's place |
+| `--dry` | off | A model that plays Mini Coder's team with fixed answers takes LWIE's place. It writes its `pong.html` whatever the task |
 | `--runs` | 3 | How many runs; run N has seed N |
 | `--first-run` | 1 | The number of the first run, for a batch whose runs are to have seeds that no earlier batch used |
-| `--task` | Pong in one HTML file | What the user asks |
+| `--task` | `pong` | The code of the [task](tasks/README.md): it decides what the user asks and the file that is expected |
 | `--minutes` | 120 | The time cap of a run |
 | `--context` | 32768 | The context LWIE has to serve. It is set on LWIE, when it loads the model (`-c 32768`); LittleWhale reads it from the model list, and the command refuses another one |
 | `--max-tokens` | 16384 | The reply limit the proxy adds |
@@ -54,10 +56,10 @@ It ends with status 0 when every run was answered and every replay was sound, 1 
 
 | In the batch | Contents |
 |---|---|
-| `manifest.json` | The commits and versions of both programs, the computer, the model as LWIE lists it, what LWIE says of its settings, every option, the seeds, the task, and each run's `run.json` |
+| `manifest.json` | The commits and versions of both programs, the computer, the model as LWIE lists it, what LWIE says of its settings, every option with the prompt as `settings.task`, the seeds, the task as `task` (its `code`, `file`, `language` and `check`), and each run's `run.json` |
 | `launcher.log`, `lwie.log` | What the command said; what the command that starts LWIE said |
 | `probe/` | The probe, a recording like a run's |
-| `run-N/run.json` | `outcome` (`answered`, `failed` when the answer is an error, `time-cap`, `blocked` when it waits for a person, `paused`, `ended`, `lwie-gone`, `littlewhale-gone`, `interrupted`, or `error`), `detail` (the answer or the reason), `stopped_by_launcher`, times, counts, the failed checks, and the files made |
+| `run-N/run.json` | `outcome` (`answered`, `failed` when the answer is an error, `time-cap`, `blocked` when it waits for a person, `paused`, `ended`, `lwie-gone`, `littlewhale-gone`, `interrupted`, or `error`), `detail` (the answer or the reason), `stopped_by_launcher`, times, counts, the failed checks, the files made, and the run's `task` (its code) and `expected_file` |
 | `run-N/requests.jsonl` | The recorder's index, with `agent` added to each line: `lead`, `builder`, `checker`, `scout`, `planner`, or `other` |
 | `run-N/environment/` | The folder the agents worked in |
 | `run-N/littlewhale/` | LittleWhale's whole home of that run: its logs and traces in `logs/`, its sessions in `dsh/sessions/` |

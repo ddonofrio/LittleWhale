@@ -79,12 +79,14 @@ stopping LWIE: ./lwie stop
 Optional, and worth its time the first time: it is the only step before the real runs in which OmniCoder reads Mini Coder's prompts. Five to fifteen minutes **(unverified)**.
 
 ```sh
-caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --runs 1 --minutes 15 --no-replay --batch ~/perplexity/short-1 --task "Write hello.html, a page that says Hello."
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --runs 1 --minutes 15 --no-replay --batch ~/perplexity/short-1 --task hello-python
 ```
 
-Goes well when it ends with `run 1: answered after …`, `0 failed checks`, and `files: hello.html`. **Check** `refused_requests` in `~/perplexity/short-1/run-1/run.json`: it is empty. A refused request says why in its `response.json`.
+Goes well when it ends with `run 1: answered after …`, `0 failed checks`, and `files: hello.py`. **Check** `refused_requests` in `~/perplexity/short-1/run-1/run.json`: it is empty. A refused request says why in its `response.json`.
 
 ## 5. The three runs
+
+The command below records Pong. For another task add `--task <code>`, with a code of [tasks/README.md](tasks/README.md); each task needs a batch of its own. In `mac.json`, or any file given with `--config`, it is `"task": "<code>"`.
 
 One command. It records the three runs and then replays the last request of each conversation, which holds nearly everything the agents read; the replay is step 6 and can be cut off.
 

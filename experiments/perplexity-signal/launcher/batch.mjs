@@ -78,6 +78,8 @@ export class Batch {
     const manifestPath = join(this.folder, "manifest.json");
     const earlier = existsSync(manifestPath) ? readJson(manifestPath) : null;
     const { batch, runs, firstRun, probeOnly, replay, lastOnly, ...fixed } = this.settings;
+    const { prompt, ...task } = this.settings.task;
+    fixed.task = prompt;
     if (this.settings.dry) fixed.lwie = "the dry model";
     const { programs, computer } = await versionsOf(this.settings);
     if (earlier) {
@@ -86,7 +88,7 @@ export class Batch {
       }
     }
     let recorder;
-    const manifest = earlier ?? { created_at: new Date().toISOString(), ended_at: null, command: null, programs, computer, settings: fixed, seeds: null, context: null, model: null, lwie: null, littlewhale: null, runs: [] };
+    const manifest = earlier ?? { created_at: new Date().toISOString(), ended_at: null, command: null, programs, computer, task, settings: fixed, seeds: null, context: null, model: null, lwie: null, littlewhale: null, runs: [] };
     Object.assign(manifest, { command: process.argv, ended_at: null, seeds: this.#numbers() });
     const save = (more = {}) => writeJson(manifestPath, Object.assign(manifest, more));
     save();
@@ -153,7 +155,7 @@ export class Batch {
     if (existsSync(home)) renameSync(home, join(this.folder, `home-left-${Date.now()}`));
     mkdirSync(folder);
     const started = Date.now();
-    const about = { run: n, seed: n, started_at: new Date().toISOString(), ended_at: null, outcome: null, detail: null, stopped_by_launcher: false, littlewhale_run: null, problems: [] };
+    const about = { run: n, seed: n, task: this.settings.task.code, expected_file: this.settings.task.file, started_at: new Date().toISOString(), ended_at: null, outcome: null, detail: null, stopped_by_launcher: false, littlewhale_run: null, problems: [] };
     this.log(`run ${n}: starting LittleWhale`);
     let littlewhale = null;
     let project = null;
@@ -170,7 +172,7 @@ export class Batch {
       littlewhale = await LittleWhale.start({ root: this.settings.littlewhale, home, log: join(folder, "littlewhale-server.log"), sleep: this.sleep });
       const ready = await littlewhale.setUp({ baseURL: `${recorder.url}/v1`, modelId: model.id, context: model.context_length, thought: this.settings.thought });
       describe(ready.about);
-      const run = await littlewhale.launch({ ...ready, task: this.settings.task });
+      const run = await littlewhale.launch({ ...ready, task: this.settings.task.prompt });
       project = run.folder;
       about.littlewhale_run = run.id;
       this.log(`run ${n}: Mini Coder is at work; watch it at ${littlewhale.url}, without touching it`);
