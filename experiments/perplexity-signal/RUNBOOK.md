@@ -192,10 +192,10 @@ Several batches of one task are given one after another, each with its outcomes.
 LittleWhale declares its tools strict by itself, and goes on without when LWIE refuses them, so see first whether the batch is what it was meant to be:
 
 ```sh
-node $A/strict-runs.mjs --aside planner --write $W/not-strict.json $B
+node $A/strict-runs.mjs --write $W/not-strict.json $B
 ```
 
-Goes well when `left_out` is empty. A run with `replies with status 400` went on without strict tools from there. Without `--aside planner` no run that reached the planner is strict, since LittleWhale declares none of the planner's tools so. Then give `--leave-out $W/not-strict.json` to each command of step 9 that reads the outcomes, from `line-marks.mjs` on, and to `first-call.mjs`:
+Goes well when `left_out` is empty. A run with `replies with status 400` went on without strict tools from there. The plain call is for a batch recorded with LittleWhale 1ffb2708 or later. An earlier one (a9793b5d, for one) declared none of its planner's tools strict, so for its batches the command is `node $A/strict-runs.mjs --aside planner --write $W/not-strict.json $B`; without `--aside planner` no run that reached the planner is strict there. When `left_out` is not empty, give `--leave-out $W/not-strict.json` to each command of step 9 that reads the outcomes, from `line-marks.mjs` on, and to `first-call.mjs`:
 
 ```sh
 node $A/whole-runs.mjs --leave-out $W/not-strict.json $W/whole-runs $B $W/outcomes.jsonl

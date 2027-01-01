@@ -111,13 +111,13 @@ It needs the rules files of step 11 and their freeze. A rule line is scored in t
 ## Strict tools and runs left out
 
 ```sh
-node strict-runs.mjs --aside planner --write <work>/not-strict.json <batch>
+node strict-runs.mjs --write <work>/not-strict.json <batch>
 node whole-runs.mjs --leave-out <work>/not-strict.json <work>/whole-runs <batch> <outcomes.jsonl>
 ```
 
 LittleWhale declares its tools [strict](../../../engine/features/strict-tools/README.md), and goes on without once the server refuses a request with a 400. `strict-runs.mjs` reads from the recording which runs had strict tools from beginning to end: every request that offers tools has `strict: true` on each of them, and no reply of the run is a 400. The request is read as it went out, so the tools that the recorder's own `--strict` declared count too.
 
-**The planner.** LittleWhale never declares the tools of its planner strict, since it asks the planner beside an agent's loop. A run of Mini Coder that reached the planner is therefore not strict by the words above. `--aside planner` sets the planner's requests aside; `aside` counts them. It takes the names that the index `requests.jsonl` has under `agent`, divided by commas.
+**The planner.** Since LittleWhale 1ffb2708 the requests made beside an agent's loop, such as the planner's, declare their tools strict too, so a batch recorded from that commit on is checked with the plain call above. An earlier LittleWhale (a9793b5d, for one) declared none of its planner's tools strict, so a run of Mini Coder that reached the planner is not strict by the words above. For such a batch `--aside planner` sets the planner's requests aside; `aside` counts them. The option takes the names that the index `requests.jsonl` has under `agent`, divided by commas.
 
 | Field | Contents |
 |---|---|

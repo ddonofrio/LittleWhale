@@ -1,7 +1,8 @@
 // Which runs of a batch had strict tools from the first request to the last: every request that offers tools declares each
 // of them strict, and none was refused with a 400, after which LittleWhale goes on without. The others can be left out of
-// the looks with --leave-out. LittleWhale declares no tool of its planner strict, whatever the server takes, so a run with
-// a planner is strict only once the planner is set aside with --aside planner.
+// the looks with --leave-out. Since 1ffb2708 LittleWhale declares the tools of the requests made beside an agent's loop
+// strict too, so a batch recorded from that commit on needs no --aside. An earlier LittleWhale declared none of its
+// planner's tools strict: a run of it with a planner is strict only once the planner is set aside with --aside planner.
 
 import { optionsOf } from "./options.mjs";
 import { openBatch, parametersOf, runScript, writeJson } from "./records.mjs";

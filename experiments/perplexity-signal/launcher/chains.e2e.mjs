@@ -58,8 +58,8 @@ test("chain A: Mini Coder works through the proxy, and what LittleWhale sends is
     const own = Object.fromEntries(Object.entries(rest).filter(([name]) => !(name in added)));
     assert.deepEqual(own, { model: "omnicoder-9b", stream: true, stream_options: { include_usage: true }, store: false, ...(planner({ tools }) ? { tool_choice: "auto" } : {}) });
     assert.deepEqual(Object.keys(added), ["logprobs", "top_logprobs", "seed", "max_tokens", "lwie_details"]);
-    // Each tool of an agent is declared strict. The planner's request is made beside an agent's loop, and declares none.
-    for (const { function: declared } of tools) assert.equal(declared.strict, planner({ tools }) ? undefined : true, declared.name);
+    // Every tool is declared strict, whoever makes the request: an agent's loop, or the planner beside it.
+    for (const { function: declared } of tools) assert.equal(declared.strict, true, declared.name);
     assert.deepEqual(messages.map(({ role }) => role).filter((role) => role === "system" || role === "developer"), ["system"]);
     assert.equal(messages[0].role, "system");
     // The thought came as text, and went back as a thought: the harness knew that the template opens it.
