@@ -23,16 +23,16 @@ const reading = call("read", { file_path: "/work/pong.html" });
 /**
  * Writes a run of the given replies `{calls, values}`; a value is the surprisal of one token of a call, its entropy half
  * of that. `from` is the request a reply's own goes on from, with that one's reply and its result unless it asks `again`
- * with the same messages; `tools` are those it offered.
+ * with the same messages; `tools` are those it offered, and `back` the calls that it sends back as that reply's.
  */
 function writeRun(batch, number, replies) {
   const run = join(folder, batch, `run-${number}`);
   writeLines(join(run, "requests.jsonl"), replies.map(({ from = null, tools = ["read", "edit", "write"] }, index) => ({ n: index + 1, path: "/v1/chat/completions", agent: "builder", extends: from, tools })));
   const sent = [];
-  replies.forEach(({ calls, values, from = null, again = false }, index) => {
+  replies.forEach(({ calls, values, from = null, again = false, back = [] }, index) => {
     const request = join(run, "requests", requestFolder(index + 1));
     const token = (surprisal, phase, i) => ({ i, id: 7, bytes: [97], logprob: -surprisal, entropy: surprisal / 2, margin: 1, rank: 1, phase, top: [{ id: 7, logprob: -surprisal }] });
-    sent.push([...(from ? sent[from - 1] : [{ role: "user", content: "x" }]), ...(from && !again ? [{ role: "assistant", content: "" }, { role: "tool", content: "result" }] : [])]);
+    sent.push([...(from ? sent[from - 1] : [{ role: "user", content: "x" }]), ...(from && !again ? [{ role: "assistant", content: "", ...(back.length ? { tool_calls: back } : {}) }, { role: "tool", content: "result" }] : [])]);
     writeJson(join(request, "request.json"), { messages: sent[index] });
     write(join(request, "response.sse"), [...calls.map((one, at) => `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: at, ...one }] } }] })}\n\n`), "data: [DONE]\n\n"].join(""));
     // The thought is as uncertain as can be, so a score that takes it in is found out.
@@ -169,6 +169,19 @@ test("a call that arrives in pieces, its arguments over several lines, is read a
   assert.deepEqual([L6.left_out, L6.request, L6.tokens], [null, 1, 2]);
   // Both calls are of tools the request offered, so the run does not begin with a wrong call.
   assert.equal(L8.left_out, "no_wrong_call");
+});
+
+test("a call that the server could not read and the harness carried out is found in the next request", () => {
+  // The stream of the first reply holds no call, and the next request sends the write back as that reply's call.
+  writeRun("repaired", 1, [{ calls: [], values: [1, 2, 3] }, { calls: [reading], values: [9], from: 1, back: [writing] }]);
+  // Nothing goes on from the reply, so nobody says what was carried out.
+  writeRun("repaired", 2, [{ calls: [], values: [1, 2, 3] }]);
+  // The stream has a call of its own: that one counts, whatever is sent back.
+  writeRun("repaired", 3, [{ calls: [reading], values: [1] }, { calls: [reading], values: [9], from: 1, back: [writing] }]);
+  // What is sent back was cut, or is no write of the file.
+  writeRun("repaired", 4, [{ calls: [], values: [1] }, { calls: [reading], values: [9], from: 1, back: [{ function: { name: "write", arguments: '{"file_path":"pong.html","content":"<ht' } }, reading] }]);
+  const scores = scoresOf(["repaired", [1, 2, 3, 4].map((run) => ({ run, ...yes }))]);
+  assert.deepEqual(scores.map(({ L6 }) => [L6.left_out, L6.request, L6.tokens]), [[null, 1, 3], ["no_call", null, null], ["no_call", null, null], ["no_call", null, null]]);
 });
 
 const wrong = call("write_file", { path: "pong.html", content: "Pong" });

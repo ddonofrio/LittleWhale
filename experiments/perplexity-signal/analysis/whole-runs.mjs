@@ -55,13 +55,36 @@ const callsOf = (request) => callsFromResponse(request).map(({ name, arguments: 
 });
 
 /**
- * Whether a request's reply holds a whole call that writes the game: one that gives a path ending in the file's name
- * and the file's `content`. So a call that reads, edits or presents the file is none, and nor is one that was cut.
+ * The calls that the harness carried out for a reply, as the next request of the conversation sends them back. The
+ * server gives a call that it cannot read as text, and the harness may still read it and carry it out.
  */
-export const writesTheGame = (request) => callsOf(request).some(({ args }) => {
-  const { file_path: filePath, path = filePath, content } = args ?? {};
-  return typeof path === "string" && path.endsWith(FILE) && typeof content === "string";
-});
+function callsSentBack(request, run) {
+  const sent = request.body.messages.length;
+  const next = run.requests.find((other) => other.parent === request && other.body.messages.length > sent);
+  const reply = next?.body.messages[sent];
+  if (reply?.role !== "assistant") return [];
+  return (reply.tool_calls ?? []).map((call) => {
+    const { name = "", arguments: given = null } = call?.function ?? {};
+    try {
+      return { name, args: typeof given === "string" ? JSON.parse(given) : given };
+    } catch {
+      return { name, args: null };
+    }
+  });
+}
+
+/**
+ * Whether a request's reply holds a whole call that writes the game: one that gives a path ending in the file's name
+ * and the file's `content`. So a call that reads, edits or presents the file is none, and nor is one that was cut. A
+ * reply whose stream holds no call at all is judged by the calls that the harness carried out for it, when `run` is given.
+ */
+export function writesTheGame(request, run) {
+  const own = callsOf(request);
+  return (own.length || !run ? own : callsSentBack(request, run)).some(({ args }) => {
+    const { file_path: filePath, path = filePath, content } = args ?? {};
+    return typeof path === "string" && path.endsWith(FILE) && typeof content === "string";
+  });
+}
 
 /** Whether a request's reply calls a tool that the request did not offer. */
 export const callsAnUnknownTool = (request) => callsOf(request).some(({ name }) => !(request.tools ?? []).includes(name));
@@ -83,7 +106,7 @@ const WHOLE_RUN_LOOKS = {
     sides: ["failed runs", "passed"],
     sideOf: (name) => ({ failed: "events", passed: "controls" })[name] ?? null,
     reasons: ["undecided", "no_file", "no_outcome", "no_call", "impossible_values"],
-    replyOf: (run) => ({ request: run.requests.findLast(writesTheGame), missing: "no_call" }),
+    replyOf: (run) => ({ request: run.requests.findLast((request) => writesTheGame(request, run)), missing: "no_call" }),
     scored: ({ phase }) => phase === "tool_call",
   },
   ...Object.fromEntries([
