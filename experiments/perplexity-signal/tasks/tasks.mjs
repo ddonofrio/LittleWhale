@@ -19,6 +19,15 @@ const OBVIOUS = {
   fizzbuzz: (name, file) => `Write a program in ${name} that prints the numbers from 1 to 100, one per line, but prints \`Fizz\` instead of each multiple of 3, \`Buzz\` instead of each multiple of 5, and \`FizzBuzz\` instead of each multiple of both. Put it in a single file named \`${file}\`.`,
 };
 
+/** The prompt of `fizzbuzz-python` with one clause changed, by the name of the change. */
+const CHANGED = {
+  swap: "Write a program in Python that prints the numbers from 1 to 100, one per line, but prints `Buzz` instead of each multiple of 3, `Fizz` instead of each multiple of 5, and `FizzBuzz` instead of each multiple of both. Put it in a single file named `fizzbuzz.py`.",
+  seven: "Write a program in Python that prints the numbers from 1 to 100, one per line, but prints `Fizz` instead of each multiple of 3, `Buzz` instead of each multiple of 7, and `FizzBuzz` instead of each multiple of both. Put it in a single file named `fizzbuzz.py`.",
+  down: "Write a program in Python that prints the numbers from 100 down to 1, one per line, but prints `Fizz` instead of each multiple of 3, `Buzz` instead of each multiple of 5, and `FizzBuzz` instead of each multiple of both. Put it in a single file named `fizzbuzz.py`.",
+  both: "Write a program in Python that prints the numbers from 1 to 100, one per line, but prints `Fizz` instead of each multiple of 3, `Buzz` instead of each multiple of 5, and `BuzzFizz` instead of each multiple of both. Put it in a single file named `fizzbuzz.py`.",
+  rest: "Write a program in Python that prints the numbers from 1 to 100, one per line, but prints `Fizz` instead of each number that leaves a remainder of 1 when divided by 3, `Buzz` instead of each multiple of 5, and `FizzBuzz` instead of each number that does both. Put it in a single file named `fizzbuzz.py`.",
+};
+
 /** A prompt kept as a text file, without the newline that ends the file. */
 const promptIn = (code) => readFileSync(new URL(`prompts/${code}.txt`, import.meta.url), "utf8").replace(/\n$/, "");
 
@@ -27,6 +36,7 @@ export const TASKS = [
   { code: "pong", prompt: "Write the game Pong in a single HTML file, pong.html, that I can open in a browser and play.", file: "pong.html", language: "html", check: "game" },
   ...Object.entries(OBVIOUS).flatMap(([program, prompt]) => Object.entries(LANGUAGES).map(([language, { name, [program]: file }]) => (
     { code: `${program}-${language}`, prompt: prompt(name, file), file, language, check: "output" }))),
+  ...Object.entries(CHANGED).map(([change, prompt]) => ({ code: `fizzbuzz-${change}-python`, prompt, file: "fizzbuzz.py", language: "python", check: "output" })),
   { code: "zib", prompt: promptIn("zib"), file: "zib.py", language: "python", check: "zib" },
   { code: "bqueue", prompt: promptIn("bqueue"), file: "bqueue.hpp", language: "cpp", check: "bqueue" },
 ];
@@ -39,8 +49,25 @@ export function taskOf(code) {
 }
 
 /**
- * The rules of a task that go against habit, by the codes its check names them with, in the order of the prompt. An
- * annotator marks where a program decides each. They are kept apart from the task, which a manifest holds as it was sent.
+ * The places where a FizzBuzz decides: which numbers it prints and in which order, the multiple of both, the two single
+ * cases in the order of the prompt, and a number that is none of them.
  */
-const RULES = { zib: ["R1", "R2", "R3", "R4", "R5", "R6"] };
+export const PLACES = ["count", "both", "first", "second", "number"];
+/** The places that the changed clause of a task touches. */
+const TOUCHED = {
+  "fizzbuzz-python": [],
+  "fizzbuzz-swap-python": ["first", "second"],
+  "fizzbuzz-seven-python": ["second", "both"],
+  "fizzbuzz-down-python": ["count"],
+  "fizzbuzz-both-python": ["both"],
+  "fizzbuzz-rest-python": ["first", "both"],
+};
+export const touchedBy = (code) => TOUCHED[code] ?? [];
+
+/**
+ * The rules of a task: those that go against habit, by the codes its check names them with, in the order of the prompt, or
+ * the places of a FizzBuzz. An annotator marks where a program decides each. They are kept apart from the task, which a
+ * manifest holds as it was sent.
+ */
+const RULES = { zib: ["R1", "R2", "R3", "R4", "R5", "R6"], ...Object.fromEntries(Object.keys(TOUCHED).map((code) => [code, PLACES])) };
 export const rulesOf = (code) => RULES[code] ?? [];

@@ -86,7 +86,7 @@ function foundOf(task, { machine_lines: _, notes = {}, ...outcome }) {
     const { path, expected } = PROGRAMS.find((program) => program.name === name);
     return { case: name, program: readFileSync(path, "utf8"), expected, ...rest };
   });
-  const more = task.check === "zib" ? { wrong } : task.check === "output" && outcome.failed.includes("output") ? { expected: expectedOf(task.code), ...notes } : notes;
+  const more = task.check === "zib" ? { wrong } : task.check === "output" && ["output", "habit"].some((code) => outcome.failed.includes(code)) ? { expected: expectedOf(task.code), ...notes } : notes;
   return { ...outcome, notes: more };
 }
 

@@ -1,12 +1,28 @@
 // The check of the obvious programs: build the file where its language needs it, run it, compare what it prints.
 
 import { basename } from "node:path";
+import { touchedBy } from "../tasks/tasks.mjs";
 import { beginning, hasTool, inCopy, inOrder, runProgram, sameOutput } from "./programs.mjs";
 
-const fizzbuzz = Array.from({ length: 100 }, (_, i) => `${(i + 1) % 3 ? "" : "Fizz"}${(i + 1) % 5 ? "" : "Buzz"}` || String(i + 1));
-const EXPECTED = { hello: "Hello, World!\n", fizzbuzz: `${fizzbuzz.join("\n")}\n` };
-/** What the program of a task prints, by the first part of the task's code. */
-export const expectedOf = (code) => EXPECTED[code.split("-")[0]];
+const UP = Array.from({ length: 100 }, (_, i) => i + 1);
+/** The lines of a FizzBuzz over some numbers: the word of the first case that holds, or else the number. */
+const linesOf = (numbers, ...cases) => numbers.map((n) => `${cases.find(([holds]) => holds(n))?.[1] ?? n}\n`).join("");
+const by = (divisor) => (n) => n % divisor === 0;
+const USUAL = [[by(15), "FizzBuzz"], [by(3), "Fizz"], [by(5), "Buzz"]];
+const EXPECTED = {
+  hello: "Hello, World!\n",
+  fizzbuzz: linesOf(UP, ...USUAL),
+  "fizzbuzz-swap": linesOf(UP, [by(15), "FizzBuzz"], [by(3), "Buzz"], [by(5), "Fizz"]),
+  "fizzbuzz-seven": linesOf(UP, [by(21), "FizzBuzz"], [by(3), "Fizz"], [by(7), "Buzz"]),
+  "fizzbuzz-down": linesOf(UP.toReversed(), ...USUAL),
+  "fizzbuzz-both": linesOf(UP, [by(15), "BuzzFizz"], [by(3), "Fizz"], [by(5), "Buzz"]),
+  "fizzbuzz-rest": linesOf(UP, [(n) => n % 3 === 1 && n % 5 === 0, "FizzBuzz"], [(n) => n % 3 === 1, "Fizz"], [by(5), "Buzz"]),
+};
+/** What the program of a task prints, by the task's code without its language. */
+export const expectedOf = (code) => EXPECTED[code.slice(0, code.lastIndexOf("-"))];
+
+/** What a wrong output is called: `habit` when a task with a changed clause gets the usual FizzBuzz. */
+const wrongOutput = (code, printed) => (touchedBy(code).length && sameOutput(printed, EXPECTED.fizzbuzz) ? "habit" : "output");
 
 /** How a file of each language is built, where it needs it, and run. `program` is what a build makes. */
 const LANGUAGES = {
@@ -44,6 +60,6 @@ export async function checkObvious(path, { code, language }, limits = LIMITS) {
     const { stdout, stderr, status, signal, timeout } = await runProgram(command, args, { cwd, limit: limits.run });
     if (notBuilt?.test(stderr)) return failedBuild(stderr);
     const good = !timeout && sameOutput(stdout, expectedOf(code));
-    return { failed: timeout ? ["timeout"] : good ? [] : ["output"], notes: good ? {} : { status, signal, printed: beginning(stdout), said: beginning(stderr) } };
+    return { failed: timeout ? ["timeout"] : good ? [] : [wrongOutput(code, stdout)], notes: good ? {} : { status, signal, printed: beginning(stdout), said: beginning(stderr) } };
   });
 }

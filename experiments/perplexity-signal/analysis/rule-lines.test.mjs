@@ -4,9 +4,9 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { extname, join } from "node:path";
 import { after, test } from "node:test";
-import { rulesOf } from "../tasks/tasks.mjs";
+import { PLACES, rulesOf, taskOf } from "../tasks/tasks.mjs";
 import { batchesOf, freezeLines, readLineMarks } from "./line-marks.mjs";
 import { write, writeJson, writeLines } from "./records.mjs";
 import { RULE_LINES, breaks, judgeRules, scorePrograms } from "./rule-lines.mjs";
@@ -17,18 +17,19 @@ const folder = mkdtempSync(join(tmpdir(), "rule-lines-"));
 after(() => rmSync(folder, { recursive: true, force: true }));
 const place = (...names) => join(folder, ...names);
 const quick = { ...RULE_LINES, bootstrap: 100 };
-const NONE = Object.fromEntries(rulesOf("zib").map((rule) => [rule, []]));
 
 /** Writes and freezes the marks of programs `[number, lines or writes, rules, passes, failed]`, and opens it all. */
-function programs(name, list) {
+function programs(name, list, task = "zib") {
+  const { file } = taskOf(task);
+  const none = Object.fromEntries(rulesOf(task).map((rule) => [rule, []]));
   for (const [number, writes, rules, passes] of list) {
-    writeProgram(place(name), number, "zib", writes);
-    write(place(`${name}.marks`, `run-${number}.py`), fileOf(writes.at(-1)));
-    writeJson(place(`${name}.marks`, `run-${number}.rules.json`), { run: `run-${number}`, rules: { ...NONE, ...rules } });
+    writeProgram(place(name), number, task, writes);
+    write(place(`${name}.marks`, `run-${number}${extname(file)}`), fileOf(writes.at(-1)));
+    writeJson(place(`${name}.marks`, `run-${number}.rules.json`), { run: `run-${number}`, rules: { ...none, ...rules } });
     if (passes === "no") writeJson(place(`${name}.marks`, `run-${number}.a.json`), { run: `run-${number}`, defects: [], note: "" });
   }
   writeLines(place(`${name}.jsonl`), list.map(([number, , , passes, failed = []]) => ({ run: `run-${number}`, file: true, passes, failed })));
-  const { batches } = batchesOf([place(name), place(`${name}.jsonl`)], { task: "zib" });
+  const { batches } = batchesOf([place(name), place(`${name}.jsonl`)], { task });
   freezeLines(batches, place(`${name}.marks`));
   return scorePrograms(batches, readLineMarks(batches, place(`${name}.marks`)).rules, quick);
 }
@@ -68,6 +69,40 @@ test("whether a program breaks a rule is not known once the check could name non
   assert.deepEqual([breaks("passed", { failed: [] }, "R1"), breaks("failed", { failed: ["R1"] }, "R1"), breaks("failed", { failed: ["R2"] }, "R1")], [false, true, false]);
   // Every program of a single rule passed when only the mixed ones failed.
   assert.deepEqual([breaks("failed", { failed: ["mixed"] }, "R1"), breaks("failed", { failed: ["base"] }, "R1"), breaks("undecided", { failed: [] }, "R1")], [false, null, null]);
+});
+
+test("a small program that prints the usual FizzBuzz broke the places its task changes, and no other failure says which", () => {
+  const broken = (code, name, failed) => PLACES.filter((place) => breaks(name, { task: `fizzbuzz-${code}`, failed }, place));
+  const known = (code, name, failed) => PLACES.filter((place) => breaks(name, { task: `fizzbuzz-${code}`, failed }, place) !== null);
+  const touched = { "swap-python": ["first", "second"], "seven-python": ["both", "second"], "down-python": ["count"], "both-python": ["both"], "rest-python": ["both", "first"] };
+  for (const [code, places] of Object.entries(touched)) {
+    assert.deepEqual([broken(code, "failed", ["habit"]), known(code, "failed", ["habit"])], [places, PLACES], code);
+    assert.deepEqual([broken(code, "passed", []), known(code, "passed", [])], [[], PLACES]);
+    for (const failed of [["output"], ["timeout"], ["build"]]) assert.deepEqual(known(code, "failed", failed), []);
+    assert.deepEqual(known(code, "undecided", []), []);
+  }
+  assert.deepEqual([broken("python", "passed", []), known("python", "passed", []), known("python", "failed", ["output"])], [[], PLACES, []]);
+});
+
+test("a line of a place has its own values without like lines, and each place of a program the largest of its lines", () => {
+  const lines = [["for", [" i", 1], " in x:"], ["  if", [" i", 2, 2, " n"], ":"], [["    print", 0.5], "(1)"], ["  # both"]];
+  const task = "fizzbuzz-swap-python";
+  const scored = programs("places", [[1, [lines], { count: [1], first: [2, 3], second: [3], number: [4] }, "no", ["habit"]], [2, [lines], { count: [1], first: [2] }, "yes"]], task);
+  const result = judgeRules(scored, rulesOf(task), quick);
+  assert.deepEqual(result.lines[1], { run: "run-1", rule: "first", broken: true, line: 2, text: "if i:", request: 1, entropy: 2, surprisal: 4, like_lines: 0, left_out: "few_controls", drawn: " i", rank: 2, favourite: " n" });
+  assert.deepEqual(result.places.slice(0, 5), [
+    { run: "run-1", outcome: "failed", place: "count", touched: false, broken: false, lines: 1, lines_with_values: 1, entropy: 1, surprisal: 2, off_favourite: false },
+    { run: "run-1", outcome: "failed", place: "both", touched: false, broken: false, lines: 0, lines_with_values: 0, entropy: null, surprisal: null, off_favourite: null },
+    { run: "run-1", outcome: "failed", place: "first", touched: true, broken: true, lines: 2, lines_with_values: 2, entropy: 2, surprisal: 4, off_favourite: true },
+    { run: "run-1", outcome: "failed", place: "second", touched: true, broken: true, lines: 1, lines_with_values: 1, entropy: 0.5, surprisal: 1, off_favourite: false },
+    { run: "run-1", outcome: "failed", place: "number", touched: false, broken: false, lines: 1, lines_with_values: 0, entropy: null, surprisal: null, off_favourite: null },
+  ]);
+  assert.deepEqual([result.places.length, result.places[7].touched, result.places[7].broken], [10, true, false]);
+  const { status, stdout, stderr } = spawnSync(process.execPath, [join(import.meta.dirname, "rule-lines.mjs"), "--task", task, place("places"), place("places.jsonl"), "--marks", place("places.marks"), "--bootstrap", "100"], { encoding: "utf8" });
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout).places, result.places);
+  // The output for a task whose rules are no places stays as it is.
+  assert.ok(!("places" in judgeRules(programs("no-places", [[3, [assignments(1)], { R1: [1] }, "yes"]]), rulesOf("zib"), quick)));
 });
 
 test("twenty programs give a mean with its interval, and the script says the same", () => {

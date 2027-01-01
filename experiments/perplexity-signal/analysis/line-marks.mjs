@@ -1,7 +1,7 @@
 // The marks of the looks at the lines of a program: for each run that fails, its file as the annotators saw it
 // (`run-N.html` for Pong) and their answers (`run-N.a.json`, and `run-N.b.json` when there is a second), as
-// HOW-TO-MARK-LINES.md asks for them. For a task with rules against habit, each run with a file also has the lines that
-// decide each rule (`run-N.rules.json`). Started as a script it checks and freezes them, and reads no value.
+// HOW-TO-MARK-LINES.md asks for them. For a task with rules, each run with a file also has the lines that
+// decide each (`run-N.rules.json`). Started as a script it checks and freezes them, and reads no value.
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
@@ -49,7 +49,7 @@ function readRules(file, run, length) {
   const fault = (text) => { throw new Error(`${run.name}: ${text}`); };
   if (answer.run !== run.name) fault(`the rules are of ${answer.run}`);
   const codes = rulesOf(run.task.code);
-  if (Object.keys(answer.rules ?? {}).sort().join() !== codes.join()) fault(`the rules have to be ${codes.join(", ")}, each with its list of lines`);
+  if (Object.keys(answer.rules ?? {}).sort().join() !== codes.toSorted().join()) fault(`the rules have to be ${codes.join(", ")}, each with its list of lines`);
   return Object.fromEntries(codes.map((code) => {
     const lines = answer.rules[code];
     if (!Array.isArray(lines)) fault(`${code} has no list of lines`);

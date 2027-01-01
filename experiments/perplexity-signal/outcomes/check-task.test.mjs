@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,7 @@ import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { classOf, readOutcomes } from "../analysis/whole-runs.mjs";
 import { taskOf } from "../tasks/tasks.mjs";
-import { LIMITS, checkObvious } from "./obvious.mjs";
+import { LIMITS, checkObvious, expectedOf } from "./obvious.mjs";
 import { runProgram } from "./programs.mjs";
 
 const PLACE = mkdtempSync(join(tmpdir(), "check-task-"));
@@ -53,6 +54,43 @@ for (const [language, line, broken] of [["c", 3, 'puts("Hello, World!")'], ["cpp
     assert.deepEqual([failed, machine_lines], [["build"], [line]]);
   });
 }
+
+/** The SHA-256 of what each small program with one clause changed prints, worked out apart from the check. */
+const CHANGED = {
+  swap: "07a4631a155b03e186fc84e0367591df27f45993f6ab122abdaff89dc2f5524e",
+  seven: "fc3b045be3e510b4165dab966005334073acdd8328aaeeef0f62f71b1661401c",
+  down: "96e430ff63ad88393525e3090e7982d195aca6a63c30fc4cceb5e0e5374ad6a1",
+  both: "6a267532e26152e46b673f48dfe136c02b2c9b22e4d35951c56a80d1662eedd5",
+  rest: "8150ed5ba5e05b17868e15092bfa258b4560c9a07dcac259cb7450ba5fce2e0a",
+};
+
+test("each small program with one clause changed is expected to print its own hundred lines", () => {
+  const lines = (change, ...numbers) => numbers.map((number) => expectedOf(`fizzbuzz-${change}-python`).split("\n")[number - 1]);
+  for (const [change, digest] of Object.entries(CHANGED)) assert.equal(createHash("sha256").update(expectedOf(`fizzbuzz-${change}-python`)).digest("hex"), digest, change);
+  assert.deepEqual(lines("swap", 3, 5, 15), ["Buzz", "Fizz", "FizzBuzz"]);
+  assert.deepEqual(lines("seven", 5, 7, 21), ["5", "Buzz", "FizzBuzz"]);
+  assert.deepEqual(lines("down", 1, 100, 101), ["Buzz", "1", ""]);
+  assert.deepEqual(lines("both", 3, 5, 15), ["Fizz", "Buzz", "BuzzFizz"]);
+  assert.deepEqual(lines("rest", 1, 3, 5, 10), ["Fizz", "3", "Buzz", "FizzBuzz"]);
+});
+
+test("a small program with one clause changed fails as habit when it prints the usual FizzBuzz, and as output for anything else", { skip: !here("python3") && "python3 is not on this machine" }, async () => {
+  const [, usual] = PROGRAMS.python;
+  const right = {
+    swap: 'for i in range(1, 101):\n    print("FizzBuzz" if i % 15 == 0 else "Buzz" if i % 3 == 0 else "Fizz" if i % 5 == 0 else i)\n',
+    seven: usual.replace("% 5", "% 7"),
+    down: usual.replace("range(1, 101)", "range(100, 0, -1)"),
+    both: 'for i in range(1, 101):\n    print("BuzzFizz" if i % 15 == 0 else "Fizz" if i % 3 == 0 else "Buzz" if i % 5 == 0 else i)\n',
+    rest: usual.replace("% 3 == 0", "% 3 == 1"),
+  };
+  for (const [change, program] of Object.entries(right)) {
+    const failed = async (text) => (await checked(`fizzbuzz-${change}-python`, text)).failed;
+    assert.deepEqual([await failed(program), await failed(usual), await failed(usual.replace("101", "100"))], [[], ["habit"], ["output"]], change);
+  }
+  // A program that prints the habit and does not end is out of time, and the plain task knows no habit.
+  assert.deepEqual((await checked("fizzbuzz-swap-python", `${usual}while True: pass\n`, { ...LIMITS, run: 1000 })).failed, ["timeout"]);
+  assert.deepEqual((await checked("fizzbuzz-python", right.swap)).failed, ["output"]);
+});
 
 test("spaces at the end of a line and empty lines at the end do not count, and any other difference does", async () => {
   const output = async (text) => (await checked("hello-javascript", `process.stdout.write(${JSON.stringify(text)});`)).failed;

@@ -1,8 +1,9 @@
 // Where the model has to go against habit: is it less sure in the lines of a program that decide an invented rule of the
 // task than in like lines of the same write? An annotator marked those lines in every program, whether it passes or not.
-// A line is scored as T1 scores the line of a fault, and the unit is the program.
+// A line is scored as T1 scores the line of a fault, and the unit is the program. The rules of a FizzBuzz are its places,
+// touched by the changed clause of its prompt or not.
 
-import { rulesOf } from "../tasks/tasks.mjs";
+import { PLACES, rulesOf, touchedBy } from "../tasks/tasks.mjs";
 import { writesOf } from "./code-lines.mjs";
 import { FAULT_LINE, areaAmong, byGame, figuresOf, firstWritten, holding, likeLines, usable } from "./fault-line.mjs";
 import { batchesOf, batchesRead, classedOf, readLineMarks } from "./line-marks.mjs";
@@ -19,15 +20,17 @@ const LEFT_OUT = ["in_no_whole_write", "no_code", "impossible_values", "few_cont
 
 /**
  * Whether a program breaks a rule, by its outcome: true when the rule is among what failed, and null when nothing says,
- * since the check names no rule once a program without one failed, and decides nothing where it is undecided.
+ * since the check names no rule once a program without one failed, and decides nothing where it is undecided. Of the
+ * places of a FizzBuzz, one that prints the usual output broke those its task changes, and another failure says nothing.
  */
-export function breaks(name, { failed }, rule) {
+export function breaks(name, { task, failed }, rule) {
   if (name === "passed") return false;
+  if (PLACES.includes(rule)) return name === "failed" && failed.includes("habit") ? touchedBy(task).includes(rule) : null;
   if (name !== "failed" || failed.includes("base")) return null;
   return failed.includes(rule);
 }
 
-/** Every program with its rule lines: `{batch, run, name, broken, rules, lines}`, `lines` by number, each scored where it was first written. */
+/** Every program with its rule lines: `{batch, run, name, touched, broken, rules, lines}`, `lines` by number, each scored where it was first written. */
 export function scorePrograms(batches, rules, parameters = RULE_LINES) {
   return classedOf(batches).filter(({ run }) => rules.has(run.name)).map(({ batch, run, name, outcome }) => {
     const { lines: text, rules: marked } = rules.get(run.name);
@@ -47,8 +50,8 @@ export function scorePrograms(batches, rules, parameters = RULE_LINES) {
       return { ...place, left_out: controls.length < parameters.least_controls ? "few_controls" : null, kind: line.kind, entropy: line.entropy, surprisal: line.surprisal, off_favourite: line.off_favourite, token: line.peak, controls };
     };
     return {
-      batch, run: run.name, name, rules: marked, lines: new Map(numbers.map((number) => [number, scored(number)])),
-      broken: Object.fromEntries(Object.keys(marked).map((rule) => [rule, breaks(name, outcome, rule)])),
+      batch, run: run.name, name, touched: touchedBy(run.task.code), rules: marked, lines: new Map(numbers.map((number) => [number, scored(number)])),
+      broken: Object.fromEntries(Object.keys(marked).map((rule) => [rule, breaks(name, { ...outcome, task: run.task.code }, rule)])),
     };
   });
 }
@@ -83,7 +86,17 @@ function groupOf(programs, wanted, purpose, parameters) {
   };
 }
 
-/** The groups of programs, each rule alone, and a row for each rule line. */
+/** A row for each program and place: the largest values over the place's lines that have them, like lines or not. */
+const placesOf = (programs) => programs.flatMap(({ run, name, touched, broken, rules, lines }) => PLACES.map((place) => {
+  const valued = rules[place].map((number) => lines.get(number)).filter(({ entropy }) => entropy !== undefined);
+  const largest = (signal) => (valued.length ? Math.max(...valued.map((line) => line[signal])) : null);
+  return {
+    run, outcome: name, place, touched: touched.includes(place), broken: broken[place], lines: rules[place].length, lines_with_values: valued.length,
+    entropy: largest("entropy"), surprisal: largest("surprisal"), off_favourite: valued.length ? valued.some((line) => line.off_favourite) : null,
+  };
+}));
+
+/** The groups of programs, each rule alone, a row for each rule line, and for a FizzBuzz one for each place. */
 export function judgeRules(programs, codes, parameters = RULE_LINES) {
   const of = (own, wanted, purpose) => groupOf(own, wanted, purpose, parameters);
   const named = (name) => programs.filter((program) => program.name === name);
@@ -101,6 +114,7 @@ export function judgeRules(programs, codes, parameters = RULE_LINES) {
       return [rule, { all: of(programs, [rule], rule), broken: of(side(true), [rule], `${rule}:broken`), followed: of(side(false), [rule], `${rule}:followed`), not_known: side(null).length }];
     })),
     lines: rows,
+    ...(codes === PLACES ? { places: placesOf(programs) } : {}),
   };
 }
 

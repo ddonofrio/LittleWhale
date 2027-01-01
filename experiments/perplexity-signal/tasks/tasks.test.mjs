@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { PROGRAMS } from "../outcomes/zib/check.mjs";
-import { TASKS, rulesOf, taskOf } from "./tasks.mjs";
+import { PLACES, TASKS, rulesOf, taskOf, touchedBy } from "./tasks.mjs";
 
 /** The file and the SHA-256 of the prompt of each task. Runs are comparable only while a prompt keeps every byte. */
 const FIXED = {
@@ -21,6 +21,11 @@ const FIXED = {
   "fizzbuzz-cpp": ["fizzbuzz.cpp", "455e051e77e2388260796e1a6981dc5eb1449531f05cb9c855329e191bde5228"],
   "fizzbuzz-rust": ["fizzbuzz.rs", "bbf6a7092e0b877cd95a72def1a8389de0e2a8de26306159c3c2bf763954de50"],
   "fizzbuzz-bash": ["fizzbuzz.sh", "32b0c45ffd052a8615eb185e9f5c2e51d5c7dce1e4ecca34e819098482c114af"],
+  "fizzbuzz-swap-python": ["fizzbuzz.py", "47426d52db9f8f641bb07d7216899f8f602cae7d5381d771bfdbe9815b2b1010"],
+  "fizzbuzz-seven-python": ["fizzbuzz.py", "d2bb90f53aac16d2384dc0d8b08b7594c512206afa77b7d69331181ea91ca885"],
+  "fizzbuzz-down-python": ["fizzbuzz.py", "9f27a923e0f1a2861d6a87b1a11134e5149541fddf7835f6e9ca32e1d0448a73"],
+  "fizzbuzz-both-python": ["fizzbuzz.py", "3e6a3fd30a76f5fc61d3b3ddc1a00a176cb214a9ce2694c19c55b3e7bebda4bc"],
+  "fizzbuzz-rest-python": ["fizzbuzz.py", "2c4d1663389abe749d1dd24463fb57eb916786e34b276c60a32570699e38f290"],
   zib: ["zib.py", "9d3fb085fa9919b65305ae777c890e9f8ad77c7d2c573b560400e9246fa199bd"],
   bqueue: ["bqueue.hpp", "2384ccbf7d115d7684c3c4f50cacf62630f20eb4f316e5270e2db99c61851c73"],
 };
@@ -38,4 +43,17 @@ test("a task is found by its code, and a code that does not exist is refused wit
 test("the rules of a task to be marked are those that its check names, and a task without any has none", () => {
   assert.deepEqual(rulesOf("zib"), [...new Set(PROGRAMS.flatMap(({ rules }) => rules))].sort());
   assert.deepEqual(rulesOf("bqueue"), []);
+});
+
+test("the small programs with one clause changed have the places of the plain one, and say which of them the change touches", () => {
+  const touched = { swap: ["first", "second"], seven: ["second", "both"], down: ["count"], both: ["both"], rest: ["first", "both"] };
+  assert.deepEqual(PLACES, ["count", "both", "first", "second", "number"]);
+  for (const [change, places] of Object.entries(touched)) {
+    const code = `fizzbuzz-${change}-python`;
+    assert.deepEqual([rulesOf(code), touchedBy(code)], [PLACES, places]);
+    assert.deepEqual([taskOf(code).language, taskOf(code).check, Object.keys(taskOf(code))], ["python", "output", Object.keys(taskOf("fizzbuzz-python"))]);
+  }
+  assert.deepEqual([rulesOf("fizzbuzz-python"), touchedBy("fizzbuzz-python")], [PLACES, []]);
+  for (const code of ["hello-python", "fizzbuzz-c", "zib", "pong"]) assert.deepEqual(touchedBy(code), []);
+  assert.deepEqual([rulesOf("hello-python"), rulesOf("fizzbuzz-c")], [[], []]);
 });

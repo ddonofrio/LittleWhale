@@ -106,6 +106,20 @@ test("for a task with rules, every run with a file needs its copy and its rules,
   assert.throws(() => readLineMarks(batches, place("right")), /changed after the freeze: run-2\.rules\.json/);
 });
 
+test("the five places of a small program are marked in every run with a file, and no fault is needed when none fails", () => {
+  for (const number of [1, 2]) writeProgram(place("places"), number, "fizzbuzz-swap-python", [[["x = 1"], ["y = 2"]]]);
+  const batches = decided("places", "fizzbuzz-swap-python", [[1, "yes"], [2, "yes"]]);
+  const places = { count: [1], both: [], first: [2, 1], second: [2], number: [] };
+  const { count, ...four } = places;
+  assert.throws(() => freezeLines(batches, mark("p1", { "run-1": { rules: places }, "run-2": { rules: four } })), /run-2: the rules have to be count, both, first, second, number/);
+  const folderOf = mark("p2", { "run-1": { rules: places }, "run-2": { rules: places } });
+  const counts = freezeLines(batches, folderOf);
+  assert.deepEqual([counts.games, counts.rules], [0, { programs: 2, count: { programs: 2, lines: 2 }, both: { programs: 0, lines: 0 }, first: { programs: 2, lines: 4 }, second: { programs: 2, lines: 2 }, number: { programs: 0, lines: 0 } }]);
+  assert.deepEqual(readLineMarks(batches, folderOf).rules.get("run-1").rules, { ...places, first: [1, 2] });
+  const failed = decided("places", "fizzbuzz-swap-python", [[1, "no", ["habit"]], [2, "yes"]]);
+  assert.throws(() => freezeLines(failed, folderOf), /run-1 fails and has no run-1\.a\.json/);
+});
+
 /** Ten assignments, whose third has the given entropy. */
 const assignments = (entropy) => Array.from({ length: 10 }, (_, at) => [[`value${at} =`, at === 2 ? entropy : 0.1 + at / 100], ` f${at}()`, ";"]);
 
@@ -167,6 +181,16 @@ test("the annotators of the lines are given the prompt, the file, its numbered l
   assert.equal(start("blind-bundle.mjs", "--task", "hello-python", "--outcomes", place("hello.jsonl"), place("hello"), place("hello-bundle")).status, 0);
   assert.ok(!existsSync(place("hello-bundle", "run-2")));
   assert.deepEqual(readJson(place("hello-bundle", "run-1", "found.json")).notes, { expected: ["Hello, World!"], printed: "Hello" });
+});
+
+test("the annotators of the places get every program with a file, and the output that was expected when it printed the usual one", () => {
+  for (const number of [1, 2]) writeProgram(place("habit"), number, "fizzbuzz-down-python", [[["x = 1"]]]);
+  decided("habit", "fizzbuzz-down-python", [[1, "no", ["habit"], { notes: { printed: "1" } }], [2, "yes"]]);
+  const made = start("blind-bundle.mjs", "--task", "fizzbuzz-down-python", "--outcomes", place("habit.jsonl"), place("habit"), place("habit-bundle"));
+  assert.equal(made.status, 0, made.stderr);
+  assert.deepEqual(readdirSync(place("habit-bundle")), ["run-1", "run-2"]);
+  const { failed, notes } = readJson(place("habit-bundle", "run-1", "found.json"));
+  assert.deepEqual([failed, notes.expected.length, notes.expected[0], notes.printed], [["habit"], 100, "Buzz", "1"]);
 });
 
 test("the writer of these recordings gives the text that it is given", () => assert.equal(fileOf([["a", ["b", 1]], ["c"]]), "ab\nc"));

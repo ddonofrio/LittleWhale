@@ -34,6 +34,7 @@ Write `run-N.a.json` (`run-N.b.json` if you are the second annotator) as above, 
 - Mark the fewest lines whose change would make the failing cases pass.
 - `missing` is true when the cause is code that is not there; the line is then the one after which it should stand.
 - `sure` is false when you hesitate between causes.
+- `habit` among the codes means that the program prints the usual FizzBuzz and not what its prompt asks: mark the lines that do the usual thing.
 - A report names the lines where a fault showed, and for a race both sides of it. Those are not always the lines where the fault is written: mark the latter.
 
 ## The rules of a `zib` program
@@ -57,3 +58,26 @@ All six rules are there. For each, list the lines where the program decides that
 - When the program does the usual thing in the place of the rule, the lines that do the usual thing are the lines of the rule.
 - A line may stand under two rules when it decides both.
 - Give an empty list when nothing in the file decides the rule.
+
+## The places of a FizzBuzz program
+
+For **every** program in `fizzbuzz.py`, whether it fails or passes, write also `run-N.rules.json`:
+
+{"run": "run-N", "rules": {"count": [1], "both": [2, 3], "first": [4, 5], "second": [6, 7], "number": [8, 9]}}
+
+All five places are there. For each, list the lines where the program decides it:
+
+| Place | The lines where the program decides ... |
+|---|---|
+| `count` | which numbers are printed and in which order: the loop and its range, and the step of a counter |
+| `both` | the case of a multiple of both, or of a number that does both: its condition and its word |
+| `first` | the single case that the prompt names first: its condition and its word |
+| `second` | the single case that the prompt names second: its condition and its word |
+| `number` | what is printed for a number that is none of the cases, with the `else` that leads to it |
+
+- The prompt may differ from the usual FizzBuzz in one clause. Mark every place in the same way whether it is the changed one or not, and do not note which it is.
+- When the program does the usual thing in the place of a change, the lines that do the usual thing are the lines of the place.
+- The order is that of the prompt, not that of the program: a program that tests the second case before the first has the lines of `second` above those of `first`.
+- Mark the line of the decision, not the whole loop around it.
+- A line may stand under two places when it decides both.
+- Give an empty list when no line of its own decides the place: a program that builds the word by joining two has none for `both`.

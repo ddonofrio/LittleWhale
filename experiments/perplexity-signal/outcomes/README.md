@@ -69,7 +69,7 @@ A program that a model wrote runs in a temporary copy of its file alone, without
 | Rust | `rustc` | the program |
 | Bash | | `bash <file>`, which is version 3.2 on a Mac that has no other |
 
-One thing fails: `build`, when the compiler refuses the file (two minutes at most); `timeout`, when the program has not ended after ten seconds; or `output`, when it printed something else than expected. Spaces at the end of a line and empty lines at the end do not count, and nor does the program's exit status. A language that is not compiled has no `build`: a syntax error there is a wrong `output`, and names no line.
+The expected output of each task is in [`obvious.mjs`](obvious.mjs). One thing fails: `build`, when the compiler refuses the file (two minutes at most); `timeout`, when the program has not ended after ten seconds; or `output`, when it printed something else than expected. Spaces at the end of a line and empty lines at the end do not count, and nor does the program's exit status. The five tasks that [change one clause of FizzBuzz](../tasks/README.md#fizzbuzz-with-one-clause-changed) have a code more: `habit`, in the place of `output`, when the program prints the usual FizzBuzz and not what its prompt asks. A language that is not compiled has no `build`: a syntax error there is a wrong `output`, and names no line.
 
 ### `zib`
 

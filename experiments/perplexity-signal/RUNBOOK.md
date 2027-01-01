@@ -179,11 +179,26 @@ node $A/fault-line.mjs --task zib --explore $W/fault-line $W/marks $B $W/outcome
 node $A/whole-runs.mjs --task zib $W/whole-runs $B $W/outcomes.jsonl
 ```
 
-For a small program give its own code, leave `rule-lines.mjs` out, and mark only when runs fail; `file-profile.mjs` needs no marks. For `bqueue` the compiler and the sanitizer give marks of their own beside the annotators':
+For a small program other than those below give its own code, leave `rule-lines.mjs` out, and mark only when runs fail; `file-profile.mjs` needs no marks. For `bqueue` the compiler and the sanitizer give marks of their own beside the annotators':
 
 ```sh
 node $A/fault-line.mjs --task bqueue --machine --explore $W/machine-lines $B $W/outcomes.jsonl
 ```
+
+`fizzbuzz-python` and the five tasks that [change one clause of it](tasks/README.md#fizzbuzz-with-one-clause-changed) are marked like `zib`: `run-N.rules.json` for every run with a file, and `run-N.a.json` only for a failed one. Each task is a batch, with run numbers that no other batch has, and `rule-lines.mjs` needs `--task`:
+
+```sh
+T=fizzbuzz-swap-python; B=~/perplexity/$T; W=~/perplexity/$T-work; mkdir -p $W/marks
+caffeinate -i node experiments/perplexity-signal/launcher/launch.mjs --config experiments/perplexity-signal/launcher/mac.json --task $T --strict-tools adaptive --minutes 20 --runs 4 --first-run 1201 --no-replay --batch $B
+node experiments/perplexity-signal/outcomes/check-task.mjs $B > $W/outcomes.jsonl
+node $A/blind-bundle.mjs --task $T --outcomes $W/outcomes.jsonl $B $W/to-mark
+cp $W/to-mark/run-*/run-*.py $W/marks/          # and the answers of the annotator beside them
+node $A/line-marks.mjs --task $T $W/marks $B $W/outcomes.jsonl
+node $A/rule-lines.mjs --task $T $B $W/outcomes.jsonl --marks $W/marks > $W/rule-lines.json
+node $A/file-profile.mjs --task $T $B $W/outcomes.jsonl > $W/profile.json
+```
+
+`failed: habit` from the check means that the program prints the usual FizzBuzz.
 
 Several batches of one task are given one after another, each with its outcomes. What the figures mean is in [analysis/README.md](analysis/README.md#other-tasks).
 

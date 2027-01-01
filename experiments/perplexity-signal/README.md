@@ -5,7 +5,7 @@ An experiment: while an agent works, does the model's own uncertainty about each
 | Folder | Contents |
 |---|---|
 | `launcher/` | The one command that starts everything, has Mini Coder do the task, and keeps what it did, described [below](#launching). Go there to run the experiment. |
-| [`tasks/`](tasks/README.md) | What the user asks in a run: Pong, small programs in seven languages, an interpreter, a queue for many threads. Go there to choose a task or to add one. |
+| [`tasks/`](tasks/README.md) | What the user asks in a run: Pong, small programs in seven languages, FizzBuzz with one clause changed, an interpreter, a queue for many threads. Go there to choose a task or to add one. |
 | `recorder/` | The recording proxy and the replay of a recorded run, described [below](#recording). The launcher uses both; go there to record something else. |
 | [`analysis/`](analysis/README.md) | What reads the recordings. Go there once a run is recorded. |
 | [`outcomes/`](outcomes/README.md) | The scripts that decide what became of a run: one plays Pong in a headless browser, one builds and runs the programs of the other tasks. Go there once a run is recorded and before its analysis. |

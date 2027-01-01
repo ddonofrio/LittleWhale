@@ -53,7 +53,9 @@ node fault-line.mjs --task bqueue --machine --explore <work>/machine-lines <batc
 
 `blind-bundle.mjs --outcomes` makes a folder for each run to mark, with `HOW-TO-MARK-LINES.md`, `prompt.txt`, the file, the file with its lines numbered, and `found.json`: what the check found, with the expected output beside what was printed. It holds no value. The runs to mark are those that fail and, for a task with rules, every run with a file. The annotator's answers and the copy `run-N.py` go into the marks folder.
 
-**The rules.** A task may have rules against habit, which [`tasks.mjs`](../tasks/tasks.mjs) lists: `zib` has `R1` to `R6`. Its marks folder holds for every run with a file also `run-N.rules.json`, the lines that decide each rule. Step 11 checks them and freezes them with the rest.
+**The rules.** A task may have rules against habit, which [`tasks.mjs`](../tasks/tasks.mjs) lists: `zib` has `R1` to `R6`. Its marks folder holds for every run with a file also `run-N.rules.json`, the lines that decide each rule. Step 11 checks them and freezes them with the rest. When no program fails, the rules files and the copies are all it needs.
+
+**The places of a FizzBuzz.** For `fizzbuzz-python` and the [five tasks that change one clause of it](../tasks/README.md#fizzbuzz-with-one-clause-changed) the rules are the places `count`, `both`, `first`, `second` and `number`, marked in the same way. The bundle holds the prompt, and `found.json` the code of the task, so an annotator can tell which clause is changed.
 
 ### The lines of a machine
 
@@ -99,16 +101,17 @@ The tokens of a write are all of them, white space and comments too. `code` has 
 node rule-lines.mjs [--task zib] [--leave-out <file>] <batch> <outcomes.jsonl> [<batch> <outcomes.jsonl> ...] --marks <work>/line-marks > <work>/rule-lines.json
 ```
 
-It needs the rules files of step 11 and their freeze. A rule line is scored in the first whole write that holds it, and compared with its like lines: the controls of T1, with its parameters, of which none decides any rule. A program has the mean area of its rule lines, and a group of programs the mean of its programs, with an interval that draws them again. Below 20 programs `area` is null, and `by_program` has the area of each.
+`--task` is `zib` unless given; any task with rules can be. The command needs the rules files of step 11 and their freeze. A rule line is scored in the first whole write that holds it, and compared with its like lines: the controls of T1, with its parameters, of which none decides any rule. A program has the mean area of its rule lines, and a group of programs the mean of its programs, with an interval that draws them again. Below 20 programs `area` is null, and `by_program` has the area of each.
 
 | Field | Contents |
 |---|---|
 | `all`, `passed`, `failed` | The programs, by the lines of every rule. A line that decides two rules counts once |
-| `rules.R1` to `rules.R6` | The programs, by the lines of that rule alone; the lines of the others are neither events nor controls. `all`, and apart `broken` and `followed` |
-| `rules.R1.not_known` | The programs for which the outcome does not say whether they break the rule: undecided ones, and those that fail with `base`, where the check names no rule. A program that fails with `mixed` alone follows each rule alone |
+| `rules.R1` to `rules.R6`, or `rules.count` to `rules.number` | The programs, by the lines of that rule alone; the lines of the others are neither events nor controls. `all`, and apart `broken` and `followed` |
+| `rules.R1.not_known` | The programs for which the outcome does not say whether they break the rule: undecided ones, and those that fail with `base`, where the check names no rule. A program that fails with `mixed` alone follows each rule alone. Of the places of a FizzBuzz, a program that fails with `habit` broke those that the change of its task touches and followed the others; any other failure says nothing of them |
 | `entropy`, `surprisal`, `off_favourite` | In each group the area by either signal, and the share of the rule lines and of their like lines that hold a draw off the favourite, each a mean over the programs |
 | `left_out` | The rule lines that enter no area: `in_no_whole_write`, `no_code`, `impossible_values`, `few_controls` |
-| `lines` | A row for each rule and line: its number and text, its largest entropy and surprisal, and of its token of largest entropy the text `drawn`, its `rank` and the text of the `favourite` |
+| `lines` | A row for each rule and line: its number and text, its largest entropy and surprisal, and of its token of largest entropy the text `drawn`, its `rank` and the text of the `favourite`. A line with `few_controls` has all of them too; they are null for the other reasons of `left_out` |
+| `places` | For a FizzBuzz alone, a row for each program and place, with or without like lines: `outcome`, the class of the program; `touched`, whether the change of the task touches the place; `broken`; `lines`, how many are marked, and `lines_with_values`, how many of them have values; over those the largest `entropy` and `surprisal`, and `off_favourite`, whether any scored token there was not the favourite. The last three are null without such a line |
 
 ## Strict tools and runs left out
 
