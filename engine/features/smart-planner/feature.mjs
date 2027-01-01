@@ -95,6 +95,7 @@ export default {
     { id: "open-tasks-settled", text: "A planner that lets an answer through with tasks open is told to settle them first.", on: "scripted" },
     { id: "pending-to-parent", text: "What a subagent leaves reaches the agent that launched it, after the subagent's answer.", on: "scripted" },
     { id: "pending-to-user", text: "What the lead leaves reaches the user, after its answer.", on: "scripted" },
+    { id: "left-once", text: "What an agent leaves again before its answer is delivered, the same but for case and spacing, is kept once, and the agent is told so and to go on with its other tools; a task it says that blocks still ends.", on: "scripted" },
     { id: "cancel-accepted", text: "A task the planner agrees to drop is dropped, and the agent reads its next one.", on: "scripted" },
     { id: "cancel-refused", text: "A task the planner does not agree to drop stands, and the agent reads why.", on: "scripted" },
     { id: "change-accepted", text: "A task the planner agrees to change reads as the planner wrote it.", on: "scripted" },

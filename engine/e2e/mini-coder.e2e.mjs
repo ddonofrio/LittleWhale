@@ -192,8 +192,10 @@ test("each agent of the team is offered only those it may launch, and a launch o
   });
   await h.send("Is the build clean?");
   const tree = Object.fromEntries([LEAD, SCOUT, BUILDER, CHECKER].map((id) => {
-    const { description } = ownRequests(h, id)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
-    return [id, [...description.matchAll(/^- (mini-\w+): /gm)].map((match) => match[1])];
+    const { description, parameters } = ownRequests(h, id)[0].body.tools.find((tool) => tool.function.name === "subagent").function;
+    const listed = [...description.matchAll(/^- (mini-\w+): /gm)].map((match) => match[1]);
+    assert.deepEqual(parameters.properties.agent.enum, listed, "the agents the description lists are the values agent takes");
+    return [id, listed];
   }));
   assert.deepEqual(tree, { [LEAD]: ["mini-scout", "mini-builder", "mini-checker"], [SCOUT]: ["mini-scout"], [BUILDER]: ["mini-scout", "mini-builder"], [CHECKER]: ["mini-checker"] });
   const refusal = (id) => toolResults(ownRequests(h, id)[1]).at(-1).text;
@@ -353,6 +355,9 @@ test("a job that begins by looking launches the checker first, and what it saw a
   const prompt = systemText(h.requests(LEAD)[0]);
   const steps = [...prompt.matchAll(/^\d\. \*\*(\w+)/gm)].map((match) => match[1]);
   assert.deepEqual(steps, ["Look", "Find", "Build", "Check", "Fix", "Hand"], "looking is a step of its own, and the first");
+  const named = [...prompt.matchAll(/^\d\. \*\*(\w+).*[Cc]all `subagent` with `agent` `(mini-\w+)`/gm)].map((match) => [match[1], match[2]]);
+  assert.deepEqual(named, [["Look", "mini-checker"], ["Find", "mini-scout"], ["Build", "mini-builder"], ["Check", "mini-checker"], ["Fix", "mini-builder"]], "a step that launches names the tool and its argument");
+  assert.doesNotMatch(prompt, /launch (?:a fresh )?`mini-/i, "an agent's code is never written where a tool's name goes");
   const looked = ownRequests(h, CHECKER);
   assert.match(everything(looked[3]), /data:image\/png;base64,/, "the checker saw the page before anybody changed it");
   assert.match(everything(ownRequests(h, BUILDER)[0]), /as a visitor would[^"]*The bar is green\./);

@@ -78,6 +78,13 @@ test("a parameter an option withholds is fine when another request had it", () =
   assert.deepEqual(differences("read", requests.slice(0, 1), entry(PARAMETERS)), ["read (vendor/x/files/read.json): the library's parameter limit is never the model's"]);
 });
 
+test("a parameter each run closes to its own values is the library's string, and any other closed one is a difference", () => {
+  const closed = { ...schema, properties: { ...schema.properties, path: { ...schema.properties.path, enum: ["a", "b"] } } };
+  const received = [{ name: "read", description: "Read a file.", parameters: closed }];
+  assert.deepEqual(differences("read", received, entry(PARAMETERS), { closed: ["path"] }), []);
+  assert.deepEqual(differences("read", received, entry(PARAMETERS)), ['read (vendor/x/files/read.json): path is "a" | "b" for the model, string in the library']);
+});
+
 test("an Unreal toolset's entry is compared with its Python signatures and docstrings", () => {
   const python = [
     "class SaveTools(unreal.ToolsetDefinition):",

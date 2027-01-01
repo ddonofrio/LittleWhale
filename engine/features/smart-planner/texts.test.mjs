@@ -117,6 +117,11 @@ test("an agent is told its current task and how to end it", () => {
   assert.equal(TOOL_ANSWERS.finished(NODE), finishedText(NODE));
 });
 
+test("an agent that leaves the same thing again is told that once is enough, and to go on with its other tools", () => {
+  assert.equal(TOOL_ANSWERS.alreadyLeft(NODE, NODE.tasks[0]), "You have already left this, and once is enough: the user will read it with your answer. Use your other tools now to go on with your current task: One.");
+  assert.equal(TOOL_ANSWERS.alreadyLeft({ ...NODE, parent: "root" }, null), "You have already left this, and once is enough: whoever launched you will read it with your answer. Use your other tools now to go on with the work you were given.");
+});
+
 test("the planner's messages name the task, and still say something without one", () => {
   assert.match(askText("Hm.", NODE), /"One"/);
   assert.match(firmText("Hm.", NODE), /go back to your current task, "One"/);
