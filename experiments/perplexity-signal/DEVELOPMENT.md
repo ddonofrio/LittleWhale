@@ -1,6 +1,6 @@
 # Developing the perplexity-signal experiment
 
-How the launcher, the recorder, the analysis, and the outcome script are built and tested. What the launcher and the recorder do and write is in [README.md](README.md), what the analysis does in [its own](analysis/README.md), and what the outcome script answers in [its own](outcomes/README.md); how a change and its pull request are made is in the root [DEVELOPMENT.md](../../DEVELOPMENT.md).
+How the launcher, the recorder, the analysis, the outcome script, and the quantization script are built and tested. What the launcher and the recorder do and write is in [README.md](README.md), what the analysis does in [its own](analysis/README.md), what the outcome script answers in [its own](outcomes/README.md), and what the quantization script writes in [its own](quantization/README.md); how a change and its pull request are made is in the root [DEVELOPMENT.md](../../DEVELOPMENT.md).
 
 ## Rules
 
@@ -12,6 +12,7 @@ How the launcher, the recorder, the analysis, and the outcome script are built a
 - The analysis carries out a procedure that was fixed before any run existed: the five looks, their signals and controls, and the thresholds of the verdict are not parameters. The looks at whole runs, L6 to L8, and at the first call, L9 to L11, were fixed after the pilot, each before any value of what it compares was read, and are bound in the same way. A detail the procedure left open is a named parameter with a default, written into every output, and changed only before the values are opened.
 - A statistic is tested against values worked out by hand, and the looks on synthetic recordings with an effect, with none, and with too few events.
 - The outcome script alone needs a browser. It takes the folder of `playwright-core` and the Chrome program as arguments, so the repository gains no package. `outcomes/check-game.mjs` is frozen: its digest is in [its README](outcomes/README.md) and a test holds it, and a change to how a game is judged is a new version with a new digest, never an edit made while a batch is being decided.
+- The quantization script alone is Python, since the library that reads every quantization of a GGUF file is. It needs `gguf` and `numpy` from the machine it runs on, and the repository gains no package. It never changes a file it reads: the output is a copy, and a record beside it says where its values came from.
 
 ## The recorder's files
 
@@ -47,6 +48,7 @@ How the launcher, the recorder, the analysis, and the outcome script are built a
 node --test "experiments/perplexity-signal/{launcher,recorder,analysis}/*.test.mjs"
 LWIE_CHECKOUT=../lwie node --test experiments/perplexity-signal/launcher/chains.e2e.mjs
 PLAYWRIGHT_CORE=<folder of playwright-core> CHROME=<Chrome program> node --test experiments/perplexity-signal/outcomes/check-game.test.mjs
+(cd experiments/perplexity-signal/quantization && python3 -m unittest requantize_test.py)
 ```
 
 The first need no model, no network, and no setup. `npm test` runs neither. A change to a field LWIE returns changes `fake-upstream.mjs` first.
@@ -54,3 +56,5 @@ The first need no model, no network, and no setup. `npm test` runs neither. A ch
 The second are the chains: the launcher with the real LittleWhale and its scripted model server, and with the real LittleWhale and LWIE's own daemon on its test module. They need LittleWhale's Node and setup, and for LWIE a checkout with token scores built by `cargo build --workspace`; without `LWIE_CHECKOUT` those two are skipped. Chain A holds the exact fields LittleWhale sends, so it fails when an update of LittleWhale changes them.
 
 The third plays two small games in a headless browser with the outcome script, in about two minutes; without the two variables it tests the script's digest alone.
+
+The fourth writes small GGUF files and stores one in the form of another, in under a second; it needs Python with `gguf` and `numpy`.
