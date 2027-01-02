@@ -1,6 +1,6 @@
 # The search of the conversation comes with the first compaction
 
-An agent that does not list `knowledge_search` had it [from its first request](2026-12-22-conversation-search-from-the-start.md). That cost every agent about 250 tokens a request from the start, and in a real run a lead's first call was a search with nothing to find. The maintainer asked that the tool appear only after the first compaction, and exactly then, everywhere in LittleWhale.
+An agent that does not list `knowledge_search` had it [from its first request](2026-12-22-conversation-search-from-the-start.md). That cost every agent about 250 tokens a request from the start, and in a real run a lead's first call was a search with nothing to find. The tool now appears only after the first compaction, and exactly then, everywhere in LittleWhale.
 
 - Offered on a condition, as it was at first, the tool came one request late: DeepSeek Harness decides a step's tools before the step's compaction runs. The new [`late-tools.mjs`](../../engine/runtime/late-tools.mjs) decides them again right before a request whose conversation was rewritten since the last one. So the tool comes in the request the provider reads anew anyway, also when the compaction runs inside a step: after an overflow, after a reply the window cut, or for a switch of model.
 - No hook of the agent loop gives the prepared step whose tools a request carries, so that plugin wraps one method of the prompt registry, `refreshContext`, at run time. The vendored tree was not changed.

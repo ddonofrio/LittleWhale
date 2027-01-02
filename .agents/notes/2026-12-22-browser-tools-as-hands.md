@@ -9,4 +9,4 @@ In its third trial Mini Coder's checker flew a 3D map by hand for the first time
 
 `browser_press_key` and `browser_screenshot` are now LittleWhale's adaptations, so their files moved in the [tool library](../../tools/README.md). The [Architect's reference](../../references/README.md) names the first by its path through the Work Checker. Only its reading print was written again: with the old path the print was the recorded one, and the Work Checker did not run in either example. [references/DEVELOPMENT.md](../../references/DEVELOPMENT.md) says when that is right.
 
-The tests were written and not run, by the maintainer's order; the live ones were not run either.
+The tests were written and not run; the live ones were not run either.
