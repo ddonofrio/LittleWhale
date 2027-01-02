@@ -1,6 +1,6 @@
 # A launched agent has ten open tasks at most
 
-In a real run of Mini Coder the lead gave one agent work for several: it worked alone for 45 minutes and its context was compacted twice, with the lead waiting. A brief can also look small and turn into twenty tasks once the agent's planner writes them. The maintainer's rule: an agent has to keep its context low, and more than ten tasks, small as they may be, are too many instructions for one.
+In a real run of Mini Coder the lead gave one agent work for several: it worked alone for 45 minutes and its context was compacted twice, with the lead waiting. A brief can also look small and turn into twenty tasks once the agent's planner writes them. The rule now: an agent has to keep its context low, and more than ten tasks, small as they may be, are too many instructions for one.
 
 [Smart Planner](../../engine/features/smart-planner/README.md#work-that-is-too-much-for-one-agent) has a new option, `mostOpenTasks`, 10 in every preset and in LittleWhale's harnesses. When a planner's call leaves a launched agent with more open tasks, the agent keeps the first and works on, and the others go back to the agent that launched it, under the answer, each for a fresh agent. Nobody is asked and nothing is stopped. The lead has no limit.
 

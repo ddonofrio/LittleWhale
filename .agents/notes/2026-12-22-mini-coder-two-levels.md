@@ -1,6 +1,6 @@
 # Every agent of Mini Coder can launch agents
 
-In a long run a Mini Checker given one large job worked on it alone for forty minutes, its context compacted twice, while the lead waited: only the lead could launch. The maintainer decided that every agent can give a piece of its work to another, one at a time, down to two levels.
+In a long run a Mini Checker given one large job worked on it alone for forty minutes, its context compacted twice, while the lead waited: only the lead could launch. Now every agent can give a piece of its work to another, one at a time, down to two levels.
 
 - **[Mini Coder](../../harnesses/littlewhale/mini-coder/mini-coder.json)** has `maxDepth: 2`, and Mini Scout, Mini Builder, and Mini Checker have the `subagent` tool. The [swarm](../../swarms/littlewhale/mini-coder/mini-coder.json) already says who may be launched, and it holds for all of them: any agent of the team but the lead. An agent of the second level is not offered the tool.
 - **`parallelScope: "caller"`**, a new choice of [subagents](../../engine/features/subagents/README.md). Depth alone was not enough: counted per swarm, a collaborator holds the one place while it waits for its own subagent, so its launch was refused as one that waits on itself. Counted per caller, each agent runs one subagent at a time, which in the foreground is one line of agents, each waiting for the next. Raising the swarm's number would have let the lead run two at once. No preset uses it.
