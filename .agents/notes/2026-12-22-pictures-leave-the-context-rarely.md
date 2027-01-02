@@ -6,4 +6,4 @@ In Mini Coder's third trial its checker's fifth picture passed the four an agent
 - Mini Coder keeps 16. From the trace's usage a 1024×768 picture takes about 790 tokens, so 16 are a tenth of a window of 131,072, and nine stay after a drop, where one did. They also fit in the 20 MiB of images a request may carry, which 20 pictures at their largest fill. For 40 pictures in a row, that is three losses and about 177,000 tokens read again, where it was nine and about 438,000 ([the table](../../engine/features/media-in-context/README.md)).
 - What a small vision model does with 16 pictures at once was not measured. The LittleWhale preset stays at four, for small windows.
 
-What replaces a dropped picture is DeepSeek Harness's text, made of the picture's own name, digest and size, so it does not change from one request to the next. The tests were written and not run, by the maintainer's order.
+What replaces a dropped picture is DeepSeek Harness's text, made of the picture's own name, digest and size, so it does not change from one request to the next. The tests were written and not run.

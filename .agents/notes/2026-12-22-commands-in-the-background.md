@@ -1,6 +1,6 @@
 # A long command is never stopped by the harness, and goes on in the background
 
-[Long commands](2026-12-22-look-in-on-long-commands.md) stopped a command that was still running when its agent answered. The maintainer did not want the harness to end a command by itself, so the rule changed.
+[Long commands](2026-12-22-look-in-on-long-commands.md) stopped a command that was still running when its agent answered. The harness should not end a command by itself, so the rule changed.
 
 A command whose wait has ended is the agent's to attend. While it is, a second command is refused and the answer is held, both with the line that says which command runs, since when, and the calls that wait for it, stop it, or send it to the background with the new tool `job_background`. A command in the background, or started there with `run_in_background`, belongs to the run: it goes on after its agent, any agent with a shell reads it and stops it by its id, and whoever reads the answer is told. An agent that answers with some in the background is reminded once and confirms by answering again.
 
